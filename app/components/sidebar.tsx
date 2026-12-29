@@ -5,6 +5,7 @@ import { UserRole } from "~/db/schema";
 import { UserAvatar } from "~/components/user-avatar";
 import {
   BookOpen,
+  ChartColumn,
   LayoutDashboard,
   GraduationCap,
   MessageSquare,
@@ -71,6 +72,12 @@ const navItems: NavItem[] = [
     label: "Questions",
     to: "/instructor/questions",
     icon: <MessageSquare className="size-4" />,
+    roles: [UserRole.Instructor, UserRole.Admin],
+  },
+  {
+    label: "Analytics",
+    to: "/analytics",
+    icon: <ChartColumn className="size-4" />,
     roles: [UserRole.Instructor, UserRole.Admin],
   },
   {
