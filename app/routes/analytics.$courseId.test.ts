@@ -219,4 +219,39 @@ describe("course analytics loader", () => {
       });
     });
   });
+
+  it("shows where students stop for the whole course, whatever the list shows", async () => {
+    const module = testDb
+      .insert(schema.modules)
+      .values({ courseId: base.course.id, title: "Module", position: 1 })
+      .returning()
+      .get();
+    testDb
+      .insert(schema.lessons)
+      .values({ moduleId: module.id, title: "Lesson", position: 1 })
+      .run();
+    const quiet = createUser("quiet", schema.UserRole.Student);
+    testDb
+      .insert(schema.enrollments)
+      .values({
+        userId: quiet.id,
+        courseId: base.course.id,
+        enrolledAt: new Date(Date.now() - 40 * 86_400_000).toISOString(),
+      })
+      .run();
+
+    const result = await load(
+      admin.id,
+      base.course.id,
+      "?q=nobody&status=completed&sort=progress_desc&page=2"
+    );
+
+    expect(result.students).toEqual([]);
+    expect(result.stoppingPoints).toMatchObject([
+      {
+        title: "Module",
+        lessons: [{ title: "Lesson", stoppedStudents: 1, completionRate: 0 }],
+      },
+    ]);
+  });
 });

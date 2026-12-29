@@ -19,6 +19,7 @@ vi.mock("~/db", () => ({
 // Import after mock so the module picks up our test db
 import {
   getAnalyticsOverview,
+  getCourseStoppingPoints,
   getCourseStudents,
   getStudentStandings,
 } from "./analyticsService";
@@ -803,6 +804,156 @@ describe("analyticsService", () => {
           pageCount: 1,
         });
       });
+    });
+  });
+
+  describe("where students stop", () => {
+    function addModule(title: string, position: number) {
+      return testDb
+        .insert(schema.modules)
+        .values({ courseId: base.course.id, title, position })
+        .returning()
+        .get();
+    }
+
+    function addLesson(moduleId: number, title: string, position: number) {
+      return testDb
+        .insert(schema.lessons)
+        .values({ moduleId, title, position })
+        .returning()
+        .get();
+    }
+
+    it("lists modules and their lessons in position order", () => {
+      const second = addModule("Second module", 2);
+      const first = addModule("First module", 1);
+      addLesson(second.id, "D", 2);
+      addLesson(second.id, "C", 1);
+      addLesson(first.id, "B", 2);
+      addLesson(first.id, "A", 1);
+
+      const outline = getCourseStoppingPoints(base.course.id, NOW).map(
+        (module) => [module.title, module.lessons.map((l) => l.title)]
+      );
+
+      expect(outline).toEqual([
+        ["First module", ["A", "B"]],
+        ["Second module", ["C", "D"]],
+      ]);
+    });
+
+    /** Lesson title to stopped students, for every lesson in the course. */
+    function stops() {
+      return Object.fromEntries(
+        getCourseStoppingPoints(base.course.id, NOW)
+          .flatMap((module) => module.lessons)
+          .map((lesson) => [lesson.title, lesson.stoppedStudents])
+      );
+    }
+
+    it("counts an inactive student only at their first incomplete lesson", () => {
+      const [one] = addLessons(base.course.id, 3);
+      const started = createStudent();
+      enroll(base.user.id, base.course.id, 40);
+      enroll(started.id, base.course.id, 40);
+      completeLessons(started.id, [one], 30);
+
+      expect(stops()).toEqual({ "Lesson 1": 1, "Lesson 2": 1, "Lesson 3": 0 });
+    });
+
+    it("stops at the first gap when lessons are completed out of order", () => {
+      const [one, , three] = addLessons(base.course.id, 4);
+      enroll(base.user.id, base.course.id, 40);
+      completeLessons(base.user.id, [three, one], 30);
+
+      expect(stops()).toEqual({
+        "Lesson 1": 0,
+        "Lesson 2": 1,
+        "Lesson 3": 0,
+        "Lesson 4": 0,
+      });
+    });
+
+    it("follows module position, not the order lessons were created", () => {
+      const later = addModule("Later", 2);
+      const earlier = addModule("Earlier", 1);
+      addLesson(later.id, "Second", 1);
+      addLesson(earlier.id, "First", 1);
+      enroll(base.user.id, base.course.id, 40);
+
+      expect(stops()).toEqual({ First: 1, Second: 0 });
+    });
+
+    it("does not count completed, in progress or not started students", () => {
+      const lessons = addLessons(base.course.id, 2);
+      const inProgress = createStudent();
+      const notStarted = createStudent();
+      enroll(base.user.id, base.course.id, 40);
+      enroll(inProgress.id, base.course.id, 40);
+      enroll(notStarted.id, base.course.id, 2);
+      completeLessons(base.user.id, lessons, 30);
+      completeLessons(inProgress.id, [lessons[0]], 2);
+
+      expect(stops()).toEqual({ "Lesson 1": 0, "Lesson 2": 0 });
+    });
+
+    /** Lesson title to completion rate, for every lesson in the course. */
+    function completionRates() {
+      return Object.fromEntries(
+        getCourseStoppingPoints(base.course.id, NOW)
+          .flatMap((module) => module.lessons)
+          .map((lesson) => [lesson.title, lesson.completionRate])
+      );
+    }
+
+    it("takes each lesson's completion rate from all enrolled students", () => {
+      const lessons = addLessons(base.course.id, 3);
+      const inactive = createStudent();
+      enroll(base.user.id, base.course.id, 40);
+      enroll(inactive.id, base.course.id, 40);
+      enroll(createStudent().id, base.course.id, 2);
+      enroll(createStudent().id, base.course.id, 40);
+      completeLessons(base.user.id, lessons.slice(0, 2), 2);
+      completeLessons(inactive.id, [lessons[0]], 30);
+
+      expect(completionRates()).toEqual({
+        "Lesson 1": 50, // 2 of 4
+        "Lesson 2": 25, // 1 of 4
+        "Lesson 3": 0,
+      });
+    });
+
+    it("ignores people who are not enrolled", () => {
+      const lessons = addLessons(base.course.id, 2);
+      enroll(base.user.id, base.course.id, 40);
+      completeLessons(createStudent().id, [lessons[0]], 30);
+
+      expect(stops()).toEqual({ "Lesson 1": 1, "Lesson 2": 0 });
+      expect(completionRates()).toEqual({ "Lesson 1": 0, "Lesson 2": 0 });
+    });
+
+    it("counts a student once despite duplicate enrollment rows", () => {
+      const [one] = addLessons(base.course.id, 2);
+      enroll(base.user.id, base.course.id, 40);
+      enroll(base.user.id, base.course.id, 40);
+      completeLessons(base.user.id, [one], 30);
+
+      expect(stops()).toEqual({ "Lesson 1": 0, "Lesson 2": 1 });
+      expect(completionRates()).toEqual({ "Lesson 1": 100, "Lesson 2": 0 });
+    });
+
+    it("has no completion rates for a course with no students", () => {
+      addLessons(base.course.id, 1);
+
+      expect(stops()).toEqual({ "Lesson 1": 0 });
+      expect(completionRates()).toEqual({ "Lesson 1": null });
+    });
+
+    it("is empty for a course with no lessons", () => {
+      addModule("Empty module", 1);
+      enroll(base.user.id, base.course.id, 40);
+
+      expect(getCourseStoppingPoints(base.course.id, NOW)).toEqual([]);
     });
   });
 });

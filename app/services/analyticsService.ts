@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "~/db";
 import {
   courses,
@@ -287,6 +287,109 @@ export function getAnalyticsOverview(courseIds: number[], now: Date) {
     },
     courses: courseRows,
   };
+}
+
+// ─── Where students stop ───
+
+type LessonStop = {
+  id: number;
+  title: string;
+  /** Inactive students whose first incomplete lesson is this one. */
+  stoppedStudents: number;
+  /** Share of all enrolled students. Null when there are none. */
+  completionRate: number | null;
+};
+
+type ModuleStops = { id: number; title: string; lessons: LessonStop[] };
+
+/** Course order: by module, then by lesson. Ids settle equal positions. */
+function getLessonsInOrder(courseId: number) {
+  return db
+    .select({
+      id: lessons.id,
+      title: lessons.title,
+      moduleId: modules.id,
+      moduleTitle: modules.title,
+    })
+    .from(lessons)
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(modules.courseId, courseId))
+    .orderBy(
+      asc(modules.position),
+      asc(modules.id),
+      asc(lessons.position),
+      asc(lessons.id)
+    )
+    .all();
+}
+
+/** The ids of the students who completed each lesson, enrolled or not. */
+function getLessonCompleters(courseId: number) {
+  const rows = db
+    .select({
+      lessonId: lessonProgress.lessonId,
+      userId: lessonProgress.userId,
+    })
+    .from(lessonProgress)
+    .innerJoin(lessons, eq(lessonProgress.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(
+      and(
+        eq(modules.courseId, courseId),
+        eq(lessonProgress.status, LessonProgressStatus.Completed)
+      )
+    )
+    .all();
+
+  const completers = new Map<number, Set<number>>();
+  for (const { lessonId, userId } of rows) {
+    const userIds = completers.get(lessonId) ?? new Set();
+    completers.set(lessonId, userIds.add(userId));
+  }
+  return completers;
+}
+
+/**
+ * Every lesson in course order, grouped by module, with how many inactive
+ * students stopped there. Each of them counts at one lesson only. Modules
+ * without lessons are left out, so a course with no lessons gives an empty list.
+ */
+export function getCourseStoppingPoints(
+  courseId: number,
+  now: Date
+): ModuleStops[] {
+  const courseLessons = getLessonsInOrder(courseId);
+  const completers = getLessonCompleters(courseId);
+  const standings = getStudentStandings([courseId], now);
+
+  const stoppedAt = new Map<number, number>();
+  for (const { userId, status } of standings) {
+    if (status !== "inactive") continue;
+    const stop = courseLessons.find(
+      (lesson) => !completers.get(lesson.id)?.has(userId)
+    );
+    if (stop) stoppedAt.set(stop.id, (stoppedAt.get(stop.id) ?? 0) + 1);
+  }
+
+  const byModule = new Map<number, ModuleStops>();
+  for (const lesson of courseLessons) {
+    const completed = standings.filter((s) =>
+      completers.get(lesson.id)?.has(s.userId)
+    );
+    const module = byModule.get(lesson.moduleId) ?? {
+      id: lesson.moduleId,
+      title: lesson.moduleTitle,
+      lessons: [],
+    };
+    module.lessons.push({
+      id: lesson.id,
+      title: lesson.title,
+      stoppedStudents: stoppedAt.get(lesson.id) ?? 0,
+      completionRate: percentage(completed.length, standings.length),
+    });
+    byModule.set(module.id, module);
+  }
+  return [...byModule.values()];
 }
 
 // ─── Student list ───

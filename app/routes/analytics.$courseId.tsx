@@ -1,7 +1,10 @@
 import { data, Form, isRouteErrorResponse, Link } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/analytics.$courseId";
-import { getCourseStudents } from "~/services/analyticsService";
+import {
+  getCourseStoppingPoints,
+  getCourseStudents,
+} from "~/services/analyticsService";
 import { getCourseById } from "~/services/courseService";
 import {
   DEFAULT_STUDENT_SORT,
@@ -21,7 +24,14 @@ import {
 } from "~/components/student-status-badge";
 import { Card, CardContent } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
-import { AlertTriangle, ArrowLeft, Search, Users } from "lucide-react";
+import {
+  AlertTriangle,
+  ArrowLeft,
+  BookOpen,
+  Search,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 
 const courseAnalyticsParamsSchema = z.object({
   courseId: z.coerce.number().int(),
@@ -70,12 +80,15 @@ export async function loader({ request, params, url }: Route.LoaderArgs) {
     page,
   } = studentListSchema.parse(Object.fromEntries(url.searchParams));
 
+  const now = new Date();
+
   return {
     course: { id: course.id, title: course.title, status: course.status },
     search,
     status,
     sort,
-    ...getCourseStudents(courseId, search, status, sort, page, new Date()),
+    stoppingPoints: getCourseStoppingPoints(courseId, now),
+    ...getCourseStudents(courseId, search, status, sort, page, now),
   };
 }
 
@@ -113,6 +126,123 @@ function PageLink({
   );
 }
 
+function EmptyState({
+  icon: Icon,
+  title,
+  children,
+}: {
+  icon: LucideIcon;
+  title: string;
+  children: React.ReactNode;
+}) {
+  return (
+    <Card>
+      <CardContent className="py-8 text-center">
+        <Icon className="mx-auto mb-3 size-8 text-muted-foreground/50" />
+        <p className="font-medium">{title}</p>
+        <p className="mt-1 text-sm text-muted-foreground">{children}</p>
+      </CardContent>
+    </Card>
+  );
+}
+
+const HEADER_CLASS =
+  "px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground";
+
+function StoppingPoints({
+  modules,
+  enrolledCount,
+}: {
+  modules: Route.ComponentProps["loaderData"]["stoppingPoints"];
+  enrolledCount: number;
+}) {
+  if (modules.length === 0) {
+    return (
+      <EmptyState icon={BookOpen} title="No lessons yet">
+        Stopping points appear here once this course has lessons.
+      </EmptyState>
+    );
+  }
+
+  if (enrolledCount === 0) {
+    return (
+      <EmptyState icon={BookOpen} title="No stopping points yet">
+        They appear here once students enroll in this course.
+      </EmptyState>
+    );
+  }
+
+  // The longest bar is the lesson where most students stopped.
+  const mostStopped = Math.max(
+    ...modules.flatMap((module) =>
+      module.lessons.map((lesson) => lesson.stoppedStudents)
+    )
+  );
+
+  return (
+    <>
+      <Card className="py-0">
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-border bg-muted/50">
+                  <th className={HEADER_CLASS}>Lesson</th>
+                  <th className={HEADER_CLASS}>Stopped here</th>
+                  <th className={HEADER_CLASS}>Completed by</th>
+                </tr>
+              </thead>
+              {modules.map((module) => (
+                <tbody
+                  key={module.id}
+                  className="border-b border-border last:border-0"
+                >
+                  <tr>
+                    <th
+                      colSpan={3}
+                      scope="rowgroup"
+                      className="px-4 pb-1 pt-4 text-left text-sm font-semibold"
+                    >
+                      {module.title}
+                    </th>
+                  </tr>
+                  {module.lessons.map((lesson) => (
+                    <tr key={lesson.id} className="text-sm tabular-nums">
+                      <td className="px-4 py-2">{lesson.title}</td>
+                      <td className="px-4 py-2">
+                        <div className="flex items-center gap-2">
+                          <div className="h-2 w-32">
+                            {lesson.stoppedStudents > 0 && (
+                              <div
+                                className="h-2 rounded-full bg-destructive"
+                                style={{
+                                  width: `${(lesson.stoppedStudents / mostStopped) * 100}%`,
+                                }}
+                              />
+                            )}
+                          </div>
+                          <span>{lesson.stoppedStudents}</span>
+                        </div>
+                      </td>
+                      <td className="px-4 py-2">
+                        <ProgressBar value={lesson.completionRate} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              ))}
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+      <p className="mt-4 text-sm text-muted-foreground">
+        Each inactive student is counted once, at the first lesson they have not
+        completed. Completed by is the share of all enrolled students.
+      </p>
+    </>
+  );
+}
+
 const COLUMNS = ["Student", "Progress", "Status", "Last activity"];
 
 const SELECT_CLASS =
@@ -129,6 +259,7 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
     pageCount,
     matchCount,
     enrolledCount,
+    stoppingPoints,
   } = loaderData;
 
   function pageUrl(target: number) {
@@ -175,18 +306,20 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
         </p>
       </div>
 
+      <section className="mb-8">
+        <h2 className="mb-4 text-xl font-semibold">Where students stop</h2>
+        <StoppingPoints
+          modules={stoppingPoints}
+          enrolledCount={enrolledCount}
+        />
+      </section>
+
       <h2 className="mb-4 text-xl font-semibold">Students</h2>
 
       {enrolledCount === 0 ? (
-        <Card>
-          <CardContent className="py-8 text-center">
-            <Users className="mx-auto mb-3 size-8 text-muted-foreground/50" />
-            <p className="font-medium">No students enrolled yet</p>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Students appear here as soon as they enroll in this course.
-            </p>
-          </CardContent>
-        </Card>
+        <EmptyState icon={Users} title="No students enrolled yet">
+          Students appear here as soon as they enroll in this course.
+        </EmptyState>
       ) : (
         <>
           {/* Submitting leaves the page out, so a new view starts at page 1.
@@ -238,22 +371,16 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
           </Form>
 
           {matchCount === 0 ? (
-            <Card>
-              <CardContent className="py-8 text-center">
-                <Users className="mx-auto mb-3 size-8 text-muted-foreground/50" />
-                <p className="font-medium">No students match</p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Try a different search or status, or{" "}
-                  <Link
-                    to={`/analytics/${course.id}`}
-                    className="text-primary hover:underline"
-                  >
-                    show all students
-                  </Link>
-                  .
-                </p>
-              </CardContent>
-            </Card>
+            <EmptyState icon={Users} title="No students match">
+              Try a different search or status, or{" "}
+              <Link
+                to={`/analytics/${course.id}`}
+                className="text-primary hover:underline"
+              >
+                show all students
+              </Link>
+              .
+            </EmptyState>
           ) : (
             <>
               <Card className="py-0">
@@ -263,10 +390,7 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
                       <thead>
                         <tr className="border-b border-border bg-muted/50">
                           {COLUMNS.map((column) => (
-                            <th
-                              key={column}
-                              className="px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground"
-                            >
+                            <th key={column} className={HEADER_CLASS}>
                               {column}
                             </th>
                           ))}
