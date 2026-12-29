@@ -13,17 +13,19 @@ import {
   STUDENT_SORTS,
   STUDENT_STATUSES,
   STUDENTS_PER_PAGE,
+  formatDate,
   type StudentSort,
 } from "~/lib/analytics";
 import { requireInstructorOrAdmin, requireStaff } from "~/lib/access.server";
 import { parseParams } from "~/lib/validation";
 import { CourseStatusBadge } from "~/components/course-status-badge";
+import { EmptyState } from "~/components/empty-state";
 import { ProgressBar } from "~/components/progress-bar";
+import { ModuleRows, TableCard } from "~/components/table-card";
 import {
   STUDENT_STATUS_LABELS,
   StudentStatusBadge,
 } from "~/components/student-status-badge";
-import { Card, CardContent } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
 import {
   AlertTriangle,
@@ -32,7 +34,6 @@ import {
   ClipboardCheck,
   Search,
   Users,
-  type LucideIcon,
 } from "lucide-react";
 
 const courseAnalyticsParamsSchema = z.object({
@@ -95,16 +96,6 @@ export async function loader({ request, params, url }: Route.LoaderArgs) {
   };
 }
 
-function formatDate(date: string) {
-  return new Date(date).toLocaleDateString("en-US", {
-    year: "numeric",
-    month: "short",
-    day: "numeric",
-    // The same day on the server and in the browser.
-    timeZone: "UTC",
-  });
-}
-
 function PageLink({
   to,
   disabled,
@@ -129,28 +120,7 @@ function PageLink({
   );
 }
 
-function EmptyState({
-  icon: Icon,
-  title,
-  children,
-}: {
-  icon: LucideIcon;
-  title: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <Card>
-      <CardContent className="py-8 text-center">
-        <Icon className="mx-auto mb-3 size-8 text-muted-foreground/50" />
-        <p className="font-medium">{title}</p>
-        <p className="mt-1 text-sm text-muted-foreground">{children}</p>
-      </CardContent>
-    </Card>
-  );
-}
-
-const HEADER_CLASS =
-  "px-4 py-3 text-left text-xs font-medium uppercase tracking-wider text-muted-foreground";
+const STOPPING_POINT_COLUMNS = ["Lesson", "Stopped here", "Completed by"];
 
 function StoppingPoints({
   modules,
@@ -184,60 +154,39 @@ function StoppingPoints({
 
   return (
     <>
-      <Card className="py-0">
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-border bg-muted/50">
-                  <th className={HEADER_CLASS}>Lesson</th>
-                  <th className={HEADER_CLASS}>Stopped here</th>
-                  <th className={HEADER_CLASS}>Completed by</th>
-                </tr>
-              </thead>
-              {modules.map((module) => (
-                <tbody
-                  key={module.id}
-                  className="border-b border-border last:border-0"
-                >
-                  <tr>
-                    <th
-                      colSpan={3}
-                      scope="rowgroup"
-                      className="px-4 pb-1 pt-4 text-left text-sm font-semibold"
-                    >
-                      {module.title}
-                    </th>
-                  </tr>
-                  {module.lessons.map((lesson) => (
-                    <tr key={lesson.id} className="text-sm tabular-nums">
-                      <td className="px-4 py-2">{lesson.title}</td>
-                      <td className="px-4 py-2">
-                        <div className="flex items-center gap-2">
-                          <div className="h-2 w-32">
-                            {lesson.stoppedStudents > 0 && (
-                              <div
-                                className="h-2 rounded-full bg-destructive"
-                                style={{
-                                  width: `${(lesson.stoppedStudents / mostStopped) * 100}%`,
-                                }}
-                              />
-                            )}
-                          </div>
-                          <span>{lesson.stoppedStudents}</span>
-                        </div>
-                      </td>
-                      <td className="px-4 py-2">
-                        <ProgressBar value={lesson.completedByRate} />
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              ))}
-            </table>
-          </div>
-        </CardContent>
-      </Card>
+      <TableCard columns={STOPPING_POINT_COLUMNS}>
+        {modules.map((module) => (
+          <ModuleRows
+            key={module.id}
+            title={module.title}
+            columnCount={STOPPING_POINT_COLUMNS.length}
+          >
+            {module.lessons.map((lesson) => (
+              <tr key={lesson.id} className="text-sm tabular-nums">
+                <td className="px-4 py-2">{lesson.title}</td>
+                <td className="px-4 py-2">
+                  <div className="flex items-center gap-2">
+                    <div className="h-2 w-32">
+                      {lesson.stoppedStudents > 0 && (
+                        <div
+                          className="h-2 rounded-full bg-destructive"
+                          style={{
+                            width: `${(lesson.stoppedStudents / mostStopped) * 100}%`,
+                          }}
+                        />
+                      )}
+                    </div>
+                    <span>{lesson.stoppedStudents}</span>
+                  </div>
+                </td>
+                <td className="px-4 py-2">
+                  <ProgressBar value={lesson.completedByRate} />
+                </td>
+              </tr>
+            ))}
+          </ModuleRows>
+        ))}
+      </TableCard>
       <p className="mt-4 text-sm text-muted-foreground">
         Each inactive student is counted once, at the first lesson they have not
         completed. Completed by is the share of all enrolled students.
@@ -245,6 +194,13 @@ function StoppingPoints({
     </>
   );
 }
+
+const QUIZ_COLUMNS = [
+  "Quiz",
+  "Students attempted",
+  "Passed",
+  "Average best score",
+];
 
 function QuizResults({
   quizzes,
@@ -261,44 +217,30 @@ function QuizResults({
 
   return (
     <>
-      <Card className="py-0">
-        <CardContent className="p-0">
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-border bg-muted/50">
-                  <th className={HEADER_CLASS}>Quiz</th>
-                  <th className={HEADER_CLASS}>Students attempted</th>
-                  <th className={HEADER_CLASS}>Passed</th>
-                  <th className={HEADER_CLASS}>Average best score</th>
-                </tr>
-              </thead>
-              <tbody>
-                {quizzes.map((quiz) => (
-                  <tr
-                    key={quiz.id}
-                    className="border-b border-border text-sm tabular-nums last:border-0"
-                  >
-                    <td className="px-4 py-3">
-                      <p className="font-medium">{quiz.title}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {quiz.lessonTitle} · {quiz.passingPercentage}% to pass
-                      </p>
-                    </td>
-                    <td className="px-4 py-3">{quiz.studentsAttempted}</td>
-                    <td className="px-4 py-3">
-                      <ProgressBar value={quiz.passRate} />
-                    </td>
-                    <td className="px-4 py-3">
-                      <ProgressBar value={quiz.averageBestScore} />
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </CardContent>
-      </Card>
+      <TableCard columns={QUIZ_COLUMNS}>
+        <tbody>
+          {quizzes.map((quiz) => (
+            <tr
+              key={quiz.id}
+              className="border-b border-border text-sm tabular-nums last:border-0"
+            >
+              <td className="px-4 py-3">
+                <p className="font-medium">{quiz.title}</p>
+                <p className="text-xs text-muted-foreground">
+                  {quiz.lessonTitle} · {quiz.passingPercentage}% to pass
+                </p>
+              </td>
+              <td className="px-4 py-3">{quiz.studentsAttempted}</td>
+              <td className="px-4 py-3">
+                <ProgressBar value={quiz.passRate} />
+              </td>
+              <td className="px-4 py-3">
+                <ProgressBar value={quiz.averageBestScore} />
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </TableCard>
       <p className="mt-4 text-sm text-muted-foreground">
         Each student counts once per quiz, on their best attempt. Passed is the
         share of the students who attempted it.
@@ -307,7 +249,7 @@ function QuizResults({
   );
 }
 
-const COLUMNS = ["Student", "Progress", "Status", "Last activity"];
+const STUDENT_COLUMNS = ["Student", "Progress", "Status", "Last activity"];
 
 const SELECT_CLASS =
   "h-10 rounded-md border border-input bg-background px-3 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
@@ -327,13 +269,14 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
     quizResults,
   } = loaderData;
 
-  function pageUrl(target: number) {
+  /** The current view of the list, on the given page, as a query string. */
+  function listQuery(target: number) {
     const params = new URLSearchParams();
     if (search) params.set("q", search);
     if (status) params.set("status", status);
     if (sort !== DEFAULT_STUDENT_SORT) params.set("sort", sort);
     if (target > 1) params.set("page", String(target));
-    return `/analytics/${course.id}?${params}`;
+    return `?${params}`;
   }
 
   const firstShown = (page - 1) * STUDENTS_PER_PAGE + 1;
@@ -453,47 +396,38 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
             </EmptyState>
           ) : (
             <>
-              <Card className="py-0">
-                <CardContent className="p-0">
-                  <div className="overflow-x-auto">
-                    <table className="w-full">
-                      <thead>
-                        <tr className="border-b border-border bg-muted/50">
-                          {COLUMNS.map((column) => (
-                            <th key={column} className={HEADER_CLASS}>
-                              {column}
-                            </th>
-                          ))}
-                        </tr>
-                      </thead>
-                      <tbody>
-                        {students.map((student) => (
-                          <tr
-                            key={student.userId}
-                            className="border-b border-border text-sm tabular-nums last:border-0"
-                          >
-                            <td className="px-4 py-3">
-                              <p className="font-medium">{student.name}</p>
-                              <p className="text-xs text-muted-foreground">
-                                {student.email}
-                              </p>
-                            </td>
-                            <td className="px-4 py-3">
-                              <ProgressBar value={student.progress} />
-                            </td>
-                            <td className="px-4 py-3">
-                              <StudentStatusBadge status={student.status} />
-                            </td>
-                            <td className="px-4 py-3 text-muted-foreground">
-                              {formatDate(student.lastActivityAt)}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
-                </CardContent>
-              </Card>
+              <TableCard columns={STUDENT_COLUMNS}>
+                <tbody>
+                  {students.map((student) => (
+                    <tr
+                      key={student.userId}
+                      className="border-b border-border text-sm tabular-nums last:border-0"
+                    >
+                      <td className="px-4 py-3">
+                        {/* The query brings the list back as it was. */}
+                        <Link
+                          to={`/analytics/${course.id}/students/${student.userId}${listQuery(page)}`}
+                          className="font-medium hover:underline"
+                        >
+                          {student.name}
+                        </Link>
+                        <p className="text-xs text-muted-foreground">
+                          {student.email}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3">
+                        <ProgressBar value={student.progress} />
+                      </td>
+                      <td className="px-4 py-3">
+                        <StudentStatusBadge status={student.status} />
+                      </td>
+                      <td className="px-4 py-3 text-muted-foreground">
+                        {formatDate(student.lastActivityAt)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </TableCard>
 
               <div className="mt-4 flex flex-wrap items-center justify-between gap-4 text-sm text-muted-foreground">
                 <p>
@@ -502,14 +436,17 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
                 </p>
                 {pageCount > 1 && (
                   <nav aria-label="Pages" className="flex items-center gap-3">
-                    <PageLink to={pageUrl(page - 1)} disabled={page === 1}>
+                    <PageLink
+                      to={`/analytics/${course.id}${listQuery(page - 1)}`}
+                      disabled={page === 1}
+                    >
                       Previous
                     </PageLink>
                     <span>
                       Page {page} of {pageCount}
                     </span>
                     <PageLink
-                      to={pageUrl(page + 1)}
+                      to={`/analytics/${course.id}${listQuery(page + 1)}`}
                       disabled={page === pageCount}
                     >
                       Next

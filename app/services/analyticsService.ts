@@ -301,8 +301,6 @@ type LessonStop = {
   completedByRate: number | null;
 };
 
-type ModuleStops = { id: number; title: string; lessons: LessonStop[] };
-
 /** Course order: by module, then by lesson. Ids settle equal positions. */
 const COURSE_ORDER = [
   asc(modules.position),
@@ -324,6 +322,29 @@ function getLessonsInOrder(courseId: number) {
     .where(eq(modules.courseId, courseId))
     .orderBy(...COURSE_ORDER)
     .all();
+}
+
+type CourseLesson = ReturnType<typeof getLessonsInOrder>[number];
+
+/** Keeps the order it is given. Modules without lessons never appear. */
+function groupByModule<T>(
+  courseLessons: CourseLesson[],
+  toLesson: (lesson: CourseLesson) => T
+) {
+  const byModule = new Map<
+    number,
+    { id: number; title: string; lessons: T[] }
+  >();
+  for (const lesson of courseLessons) {
+    const module = byModule.get(lesson.moduleId) ?? {
+      id: lesson.moduleId,
+      title: lesson.moduleTitle,
+      lessons: [],
+    };
+    module.lessons.push(toLesson(lesson));
+    byModule.set(module.id, module);
+  }
+  return [...byModule.values()];
 }
 
 /** The ids of the students who completed each lesson, enrolled or not. */
@@ -357,10 +378,7 @@ function getLessonCompleters(courseId: number) {
  * students stopped there. Each of them counts at one lesson only. Modules
  * without lessons are left out, so a course with no lessons gives an empty list.
  */
-export function getCourseStoppingPoints(
-  courseId: number,
-  now: Date
-): ModuleStops[] {
+export function getCourseStoppingPoints(courseId: number, now: Date) {
   const courseLessons = getLessonsInOrder(courseId);
   const completers = getLessonCompleters(courseId);
   const standings = getStudentStandings([courseId], now);
@@ -374,25 +392,17 @@ export function getCourseStoppingPoints(
     if (stop) stoppedAt.set(stop.id, (stoppedAt.get(stop.id) ?? 0) + 1);
   }
 
-  const byModule = new Map<number, ModuleStops>();
-  for (const lesson of courseLessons) {
+  return groupByModule(courseLessons, (lesson): LessonStop => {
     const completed = standings.filter((s) =>
       completers.get(lesson.id)?.has(s.userId)
     );
-    const module = byModule.get(lesson.moduleId) ?? {
-      id: lesson.moduleId,
-      title: lesson.moduleTitle,
-      lessons: [],
-    };
-    module.lessons.push({
+    return {
       id: lesson.id,
       title: lesson.title,
       stoppedStudents: stoppedAt.get(lesson.id) ?? 0,
       completedByRate: percentage(completed.length, standings.length),
-    });
-    byModule.set(module.id, module);
-  }
-  return [...byModule.values()];
+    };
+  });
 }
 
 // ─── Quiz results ───
@@ -489,6 +499,19 @@ function getEnrolledUsers(courseId: number) {
   return new Map(rows.map((row) => [row.id, row]));
 }
 
+/** Everyone enrolled in a course, each with where they stand in it. */
+function getEnrolledStudents(courseId: number, now: Date): ListedStudent[] {
+  const enrolledUsers = getEnrolledUsers(courseId);
+  return getStudentStandings([courseId], now).map((standing) => {
+    const { name, email } = enrolledUsers.get(standing.userId)!;
+    const progress = percentage(
+      standing.completedLessons,
+      standing.totalLessons
+    );
+    return { ...standing, name, email, progress };
+  });
+}
+
 type StudentOrder = (a: ListedStudent, b: ListedStudent) => number;
 
 const byProgress: StudentOrder = (a, b) =>
@@ -528,15 +551,7 @@ export function getCourseStudents(
   page: number,
   now: Date
 ) {
-  const enrolledUsers = getEnrolledUsers(courseId);
-  const enrolled = getStudentStandings([courseId], now).map((standing) => {
-    const { name, email } = enrolledUsers.get(standing.userId)!;
-    const progress = percentage(
-      standing.completedLessons,
-      standing.totalLessons
-    );
-    return { ...standing, name, email, progress };
-  });
+  const enrolled = getEnrolledStudents(courseId, now);
 
   const term = search.toLowerCase();
   const matches = enrolled
@@ -558,5 +573,101 @@ export function getCourseStudents(
     pageCount,
     matchCount: matches.length,
     enrolledCount: enrolled.length,
+  };
+}
+
+// ─── A student in a course ───
+
+/**
+ * The student's progress row for each lesson they have opened or completed.
+ * Should a lesson have several, the latest completion wins.
+ */
+function getLessonRecords(courseId: number, userId: number) {
+  const rows = db
+    .select({
+      lessonId: lessonProgress.lessonId,
+      state: lessonProgress.status,
+      completedAt: lessonProgress.completedAt,
+    })
+    .from(lessonProgress)
+    .innerJoin(lessons, eq(lessonProgress.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(
+      and(eq(modules.courseId, courseId), eq(lessonProgress.userId, userId))
+    )
+    .orderBy(
+      // The last row for a lesson is the one kept.
+      asc(eq(lessonProgress.status, LessonProgressStatus.Completed)),
+      asc(lessonProgress.completedAt)
+    )
+    .all();
+
+  return new Map(rows.map((row) => [row.lessonId, row]));
+}
+
+/** Every attempt, by quiz in course order, then oldest first. */
+function getQuizAttempts(courseId: number, userId: number) {
+  return db
+    .select({
+      id: quizAttempts.id,
+      quizTitle: quizzes.title,
+      lessonTitle: lessons.title,
+      score: quizAttempts.score,
+      passingScore: quizzes.passingScore,
+      attemptedAt: quizAttempts.attemptedAt,
+    })
+    .from(quizAttempts)
+    .innerJoin(quizzes, eq(quizAttempts.quizId, quizzes.id))
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(and(eq(modules.courseId, courseId), eq(quizAttempts.userId, userId)))
+    .orderBy(
+      ...COURSE_ORDER,
+      asc(quizzes.id),
+      asc(quizAttempts.attemptedAt),
+      asc(quizAttempts.id)
+    )
+    .all()
+    .map(({ score, passingScore, ...attempt }) => ({
+      ...attempt,
+      scorePercentage: Math.round(score * 100),
+      passingPercentage: Math.round(passingScore * 100),
+      /** Judged now, because older attempts were stored under another rule. */
+      passed: isPassingScore(score, passingScore),
+    }));
+}
+
+/**
+ * One student's record in one course, with the same position as the student
+ * list. Null when they are not enrolled.
+ */
+export function getStudentInCourse(
+  courseId: number,
+  userId: number,
+  now: Date
+) {
+  const student = getEnrolledStudents(courseId, now).find(
+    (s) => s.userId === userId
+  );
+  if (!student) return null;
+
+  const records = getLessonRecords(courseId, userId);
+  return {
+    ...student,
+    modules: groupByModule(getLessonsInOrder(courseId), (lesson) => {
+      const state =
+        records.get(lesson.id)?.state ?? LessonProgressStatus.NotStarted;
+      return {
+        id: lesson.id,
+        title: lesson.title,
+        state,
+        /** Null unless the lesson is completed. */
+        completedAt:
+          state === LessonProgressStatus.Completed
+            ? (records.get(lesson.id)?.completedAt ?? null)
+            : null,
+      };
+    }),
+    quizAttempts: getQuizAttempts(courseId, userId),
   };
 }

@@ -31,3 +31,13 @@ export const STUDENTS_PER_PAGE = 50;
 export function formatPercentage(value: number | null) {
   return value === null ? "–" : `${value}%`;
 }
+
+export function formatDate(date: string) {
+  return new Date(date).toLocaleDateString("en-US", {
+    year: "numeric",
+    month: "short",
+    day: "numeric",
+    // The same day on the server and in the browser.
+    timeZone: "UTC",
+  });
+}

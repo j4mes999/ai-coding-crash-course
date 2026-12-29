@@ -22,6 +22,7 @@ import {
   getCourseQuizResults,
   getCourseStoppingPoints,
   getCourseStudents,
+  getStudentInCourse,
   getStudentStandings,
 } from "./analyticsService";
 import { isCourseCompleted } from "./progressService";
@@ -1085,6 +1086,215 @@ describe("analyticsService", () => {
 
     it("is empty for a course with no quizzes", () => {
       expect(getCourseQuizResults(base.course.id)).toEqual([]);
+    });
+  });
+
+  describe("a student in a course", () => {
+    let lessons: { id: number }[];
+
+    beforeEach(() => {
+      lessons = addLessons(base.course.id, 3);
+      enroll(base.user.id, base.course.id, 40);
+    });
+
+    function getStudent(userId = base.user.id) {
+      return getStudentInCourse(base.course.id, userId, NOW);
+    }
+
+    it("shows the same position as the student list", () => {
+      completeLessons(base.user.id, lessons.slice(0, 1), 30);
+
+      const student = getStudent()!;
+
+      expect(student).toMatchObject({
+        name: "Test User",
+        email: "test@example.com",
+        progress: 33,
+        status: "inactive",
+        enrolledAt: daysBeforeNow(40),
+        lastActivityAt: daysBeforeNow(30),
+      });
+      const [listed] = getCourseStudents(
+        base.course.id,
+        "",
+        null,
+        "inactive_first",
+        1,
+        NOW
+      ).students;
+      expect(student).toMatchObject(listed);
+    });
+
+    it("finds nobody when the person is not enrolled", () => {
+      const outsider = createStudent();
+      completeLessons(outsider.id, lessons);
+
+      expect(getStudent(outsider.id)).toBeNull();
+      expect(getStudent(9999)).toBeNull();
+    });
+
+    it("shows the state of every lesson, dated only when completed", () => {
+      completeLessons(base.user.id, [lessons[1]], 5);
+      testDb
+        .insert(schema.lessonProgress)
+        .values({
+          userId: base.user.id,
+          lessonId: lessons[2].id,
+          status: schema.LessonProgressStatus.InProgress,
+        })
+        .run();
+      completeLessons(createStudent().id, lessons);
+
+      expect(getStudent()!.modules).toMatchObject([
+        {
+          title: "Module",
+          lessons: [
+            { title: "Lesson 1", state: "not_started", completedAt: null },
+            {
+              title: "Lesson 2",
+              state: "completed",
+              completedAt: daysBeforeNow(5),
+            },
+            { title: "Lesson 3", state: "in_progress", completedAt: null },
+          ],
+        },
+      ]);
+    });
+
+    it("lists modules and their lessons in position order", () => {
+      const course = createCourse("Ordered");
+      enroll(base.user.id, course.id);
+      for (const [title, position] of [
+        ["Later", 2],
+        ["Earlier", 1],
+      ] as const) {
+        const { id: moduleId } = testDb
+          .insert(schema.modules)
+          .values({ courseId: course.id, title, position })
+          .returning()
+          .get();
+        testDb
+          .insert(schema.lessons)
+          .values([
+            { moduleId, title: `${title} B`, position: 2 },
+            { moduleId, title: `${title} A`, position: 1 },
+          ])
+          .run();
+      }
+
+      const student = getStudentInCourse(course.id, base.user.id, NOW)!;
+
+      expect(
+        student.modules.map((m) => [m.title, m.lessons.map((l) => l.title)])
+      ).toEqual([
+        ["Earlier", ["Earlier A", "Earlier B"]],
+        ["Later", ["Later A", "Later B"]],
+      ]);
+    });
+
+    function addQuiz(title: string, lessonId: number, passingScore = 0.7) {
+      return testDb
+        .insert(schema.quizzes)
+        .values({ lessonId, title, passingScore })
+        .returning()
+        .get();
+    }
+
+    function attempt(
+      quizId: number,
+      score: number,
+      daysAgo: number,
+      passed = false,
+      userId = base.user.id
+    ) {
+      testDb
+        .insert(schema.quizAttempts)
+        .values({
+          userId,
+          quizId,
+          score,
+          passed,
+          attemptedAt: daysBeforeNow(daysAgo),
+        })
+        .run();
+    }
+
+    it("lists every attempt, quizzes in course order and oldest first", () => {
+      const later = addQuiz("Later quiz", lessons[2].id);
+      const earlier = addQuiz("Earlier quiz", lessons[0].id);
+      attempt(later.id, 1, 9);
+      attempt(earlier.id, 0.9, 3);
+      attempt(earlier.id, 0.4, 8);
+      attempt(earlier.id, 1, 5, true, createStudent().id);
+
+      expect(getStudent()!.quizAttempts).toMatchObject([
+        {
+          quizTitle: "Earlier quiz",
+          scorePercentage: 40,
+          passed: false,
+          attemptedAt: daysBeforeNow(8),
+        },
+        {
+          quizTitle: "Earlier quiz",
+          scorePercentage: 90,
+          passed: true,
+          attemptedAt: daysBeforeNow(3),
+        },
+        {
+          quizTitle: "Later quiz",
+          scorePercentage: 100,
+          passed: true,
+          attemptedAt: daysBeforeNow(9),
+        },
+      ]);
+    });
+
+    it("judges attempts by the current passing score, not the stored result", () => {
+      const quiz = addQuiz("Quiz", lessons[0].id, 0.8);
+      attempt(quiz.id, 0.75, 9, true);
+      attempt(quiz.id, 0.8, 8, false);
+
+      expect(
+        getStudent()!.quizAttempts.map((a) => [a.scorePercentage, a.passed])
+      ).toEqual([
+        [75, false],
+        [80, true],
+      ]);
+    });
+
+    it("leaves out activity in other courses", () => {
+      const other = createCourse("Other");
+      const otherLessons = addLessons(other.id, 1);
+      const otherQuiz = addQuiz("Other quiz", otherLessons[0].id);
+      enroll(base.user.id, other.id, 40);
+      completeLessons(base.user.id, otherLessons, 2);
+      attempt(otherQuiz.id, 1, 1);
+
+      const student = getStudent()!;
+
+      expect(student).toMatchObject({
+        progress: 0,
+        status: "inactive",
+        lastActivityAt: daysBeforeNow(40),
+        quizAttempts: [],
+      });
+      expect(student.modules).toHaveLength(1);
+      expect(student.modules[0].lessons.map((l) => l.state)).toEqual([
+        "not_started",
+        "not_started",
+        "not_started",
+      ]);
+    });
+
+    it("has no modules or progress for a course with no lessons", () => {
+      const empty = createCourse("Empty");
+      enroll(base.user.id, empty.id);
+
+      expect(getStudentInCourse(empty.id, base.user.id, NOW)).toMatchObject({
+        progress: null,
+        modules: [],
+        quizAttempts: [],
+      });
     });
   });
 });
