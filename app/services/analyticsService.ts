@@ -12,6 +12,7 @@ import {
   CourseStatus,
   LessonProgressStatus,
 } from "~/db/schema";
+import { INACTIVE_AFTER_DAYS } from "~/lib/analytics";
 import { getCourseRatingSummaries } from "~/services/courseRatingService";
 
 // ─── Analytics Service ───
@@ -24,8 +25,7 @@ import { getCourseRatingSummaries } from "~/services/courseRatingService";
 //
 // Uses positional parameters (project convention).
 
-/** A student who has not completed is inactive after more than this long. */
-const INACTIVE_AFTER_MS = 14 * 86_400_000;
+const INACTIVE_AFTER_MS = INACTIVE_AFTER_DAYS * 86_400_000;
 
 export type StudentStatus =
   | "completed"
@@ -53,7 +53,12 @@ function percentage(part: number, whole: number): number | null {
   return whole === 0 ? null : Math.round((part / whole) * 100);
 }
 
-/** Exactly one status applies. The order of the checks is part of the rule. */
+/**
+ * Exactly one status applies. The order of the checks is part of the rule.
+ *
+ * "completed" is the same rule as isCourseCompleted in progressService, worked
+ * out from grouped counts instead of a query per lesson. Change them together.
+ */
 function getStatus(
   completedLessons: number,
   totalLessons: number,
@@ -200,12 +205,17 @@ export function getStudentStandings(
 
 // ─── Overview ───
 
-/** Completed students as a share of those whose course has lessons. */
+/** Percentages only cover students whose course has lessons to complete. */
+function withLessons(standings: StudentStanding[]) {
+  return standings.filter((s) => s.totalLessons > 0);
+}
+
+/** Null when no students are in a course with lessons. */
 function getCompletionRate(standings: StudentStanding[]) {
-  const completable = standings.filter((s) => s.totalLessons > 0);
+  const measurable = withLessons(standings);
   return percentage(
-    completable.filter((s) => s.status === "completed").length,
-    completable.length
+    measurable.filter((s) => s.status === "completed").length,
+    measurable.length
   );
 }
 
@@ -215,7 +225,7 @@ function countInactive(standings: StudentStanding[]) {
 
 /** Null when the course has no lessons or no students. */
 function getAverageProgress(standings: StudentStanding[]) {
-  const measurable = standings.filter((s) => s.totalLessons > 0);
+  const measurable = withLessons(standings);
   if (measurable.length === 0) return null;
   const sum = measurable.reduce((total, s) => total + s.progress, 0);
   return Math.round(sum / measurable.length);
@@ -225,8 +235,8 @@ function getAverageProgress(standings: StudentStanding[]) {
  * Students with no completed lessons, including inactive ones — so not the
  * same as the number whose status is "not_started".
  */
-function getNotStartedRate(standings: StudentStanding[]) {
-  const measurable = standings.filter((s) => s.totalLessons > 0);
+function getNoLessonsCompletedRate(standings: StudentStanding[]) {
+  const measurable = withLessons(standings);
   return percentage(
     measurable.filter((s) => s.completedLessons === 0).length,
     measurable.length
@@ -251,7 +261,7 @@ export function getAnalyticsOverview(courseIds: number[], now: Date) {
       return {
         ...course,
         enrolledStudents: students.length,
-        notStartedRate: getNotStartedRate(students),
+        noLessonsCompletedRate: getNoLessonsCompletedRate(students),
         averageProgress: getAverageProgress(students),
         completionRate: getCompletionRate(students),
         inactiveStudents: countInactive(students),

@@ -233,7 +233,8 @@ export function isLessonCompleted(userId: number, lessonId: number) {
 /**
  * The one rule for whether a student has completed a course: every lesson the
  * course has now is completed. Calculated live, so adding a lesson reopens the
- * course; a course with no lessons is never completed.
+ * course; a course with no lessons is never completed. analyticsService applies
+ * the same rule to many students at once. Change them together.
  */
 export function isCourseCompleted(userId: number, courseId: number) {
   return (

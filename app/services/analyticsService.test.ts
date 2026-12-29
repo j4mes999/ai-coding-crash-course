@@ -13,6 +13,7 @@ vi.mock("~/db", () => ({
 
 // Import after mock so the module picks up our test db
 import { getAnalyticsOverview, getStudentStandings } from "./analyticsService";
+import { isCourseCompleted } from "./progressService";
 
 const NOW = new Date("2026-06-30T12:00:00.000Z");
 
@@ -207,7 +208,7 @@ describe("analyticsService", () => {
 
       expect(course.averageProgress).toBe(50); // 100, 50 and 0
       expect(course.completionRate).toBe(33); // 1 of 3
-      expect(course.notStartedRate).toBe(33); // 1 of 3
+      expect(course.noLessonsCompletedRate).toBe(33); // 1 of 3
     });
 
     it("does not count a lesson that is only in progress", () => {
@@ -225,7 +226,7 @@ describe("analyticsService", () => {
       const course = overviewCourse(base.course.id);
 
       expect(course.averageProgress).toBe(0);
-      expect(course.notStartedRate).toBe(100);
+      expect(course.noLessonsCompletedRate).toBe(100);
     });
 
     it("does not let duplicate enrollment rows skew the rates", () => {
@@ -272,7 +273,7 @@ describe("analyticsService", () => {
 
       expect(overviewCourse(base.course.id)).toMatchObject({
         enrolledStudents: 1,
-        notStartedRate: null,
+        noLessonsCompletedRate: null,
         averageProgress: null,
         completionRate: null,
       });
@@ -283,7 +284,7 @@ describe("analyticsService", () => {
 
       expect(overviewCourse(base.course.id)).toMatchObject({
         enrolledStudents: 0,
-        notStartedRate: null,
+        noLessonsCompletedRate: null,
         averageProgress: null,
         completionRate: null,
       });
@@ -415,6 +416,28 @@ describe("analyticsService", () => {
       expect(standing(justAfter.id, base.course.id).status).toBe("inactive");
     });
 
+    it("agrees with the student dashboard and roster on who has completed", () => {
+      const empty = createCourse("No lessons");
+      const partway = createStudent();
+      enroll(base.user.id, base.course.id);
+      enroll(partway.id, base.course.id);
+      enroll(base.user.id, empty.id);
+      completeLessons(base.user.id, lessons);
+      completeLessons(partway.id, [lessons[0]]);
+
+      const pairs: [number, number, boolean][] = [
+        [base.user.id, base.course.id, true],
+        [partway.id, base.course.id, false],
+        [base.user.id, empty.id, false],
+      ];
+      for (const [userId, courseId, completed] of pairs) {
+        expect(standing(userId, courseId).status === "completed").toBe(
+          completed
+        );
+        expect(isCourseCompleted(userId, courseId)).toBe(completed);
+      }
+    });
+
     it("becomes inactive when a lesson is added long after completion", () => {
       enroll(base.user.id, base.course.id, 90);
       completeLessons(base.user.id, lessons, 60);
@@ -444,7 +467,7 @@ describe("analyticsService", () => {
       enroll(base.user.id, base.course.id, 40);
       enroll(createStudent().id, base.course.id, 2);
 
-      expect(overviewCourse(base.course.id).notStartedRate).toBe(100);
+      expect(overviewCourse(base.course.id).noLessonsCompletedRate).toBe(100);
     });
   });
 

@@ -2,6 +2,7 @@ import { isRouteErrorResponse, Link } from "react-router";
 import type { Route } from "./+types/analytics";
 import { getAnalyticsOverview } from "~/services/analyticsService";
 import { getAllCourses, getCoursesByInstructor } from "~/services/courseService";
+import { INACTIVE_AFTER_DAYS } from "~/lib/analytics";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
 import { CourseStatusBadge } from "~/components/course-status-badge";
 import { StarRating } from "~/components/star-rating";
@@ -150,7 +151,7 @@ export default function AnalyticsOverview({ loaderData }: Route.ComponentProps) 
                         </td>
                         <td className="px-4 py-3">{course.enrolledStudents}</td>
                         <td className="px-4 py-3">
-                          {formatPercentage(course.notStartedRate)}
+                          {formatPercentage(course.noLessonsCompletedRate)}
                         </td>
                         <td className="px-4 py-3">
                           <ProgressBar value={course.averageProgress} />
@@ -172,7 +173,7 @@ export default function AnalyticsOverview({ loaderData }: Route.ComponentProps) 
 
           <p className="mt-4 text-sm text-muted-foreground">
             Inactive means not finished, with no lesson, quiz or video activity
-            for more than 14 days.
+            for more than {INACTIVE_AFTER_DAYS} days.
           </p>
         </>
       )}
