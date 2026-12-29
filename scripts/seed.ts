@@ -39,6 +39,12 @@ function slugify(title: string): string {
     .replace(/(^-|-$)/g, "");
 }
 
+type SeedQuizOption = {
+  questionId: number;
+  optionId: number;
+  correct: boolean;
+};
+
 // ─── Seed Data ───
 
 async function seed() {
@@ -1664,7 +1670,7 @@ You've completed the Building REST APIs course. You now have the skills to build
   function recordQuizAttempt(
     userId: number,
     quiz: { id: number; passingScore: number },
-    optionIds: { questionId: number; optionId: number; correct: boolean }[],
+    optionIds: SeedQuizOption[],
     selectedCorrectIndices: number[], // which questions (0-based) the student got right
     attemptDaysAgo: number
   ) {
@@ -1717,7 +1723,7 @@ You've completed the Building REST APIs course. You now have the skills to build
   // Emma — passed quiz 2 (2/2 correct)
   recordQuizAttempt(students[0].id, quiz2, quiz2OptionIds, [0, 1], 30);
 
-  // Emma — passed quiz 3 (2/3 correct, just barely at 67% with 70% passing = fail, then retake)
+  // Emma — failed quiz 3 (2/3 correct, 67% against a 70% passing score), then retook it
   recordQuizAttempt(students[0].id, quiz3, quiz3OptionIds, [0, 2], 28);
   // Retake — all correct
   recordQuizAttempt(students[0].id, quiz3, quiz3OptionIds, [0, 1, 2], 27);
@@ -1937,7 +1943,7 @@ You've completed the Building REST APIs course. You now have the skills to build
     id: number;
     passingScore: number;
     lessonIndex: number;
-    optionIds: { questionId: number; optionId: number; correct: boolean }[];
+    optionIds: SeedQuizOption[];
   };
   type SeedCourse = { id: number; lessonIds: number[]; quizzes: SeedQuiz[] };
 
@@ -2239,7 +2245,7 @@ You've completed the Building REST APIs course. You now have the skills to build
     "Zara Ahmed",
   ];
 
-  type Status = "completed" | "inactive" | "notStarted" | "inProgress";
+  type StudentStatus = "completed" | "inactive" | "notStarted" | "inProgress";
   type ActivitySource = "lesson" | "quiz" | "video" | "enrollment";
   type EnrollmentPlan = {
     student: number; // index into studentNames
@@ -2248,7 +2254,7 @@ You've completed the Building REST APIs course. You now have the skills to build
     enrolledDaysAgo: number;
     lastActiveDaysAgo: number;
     lastActivity: ActivitySource;
-    quizPattern: number;
+    position: number; // within its planned group
   };
 
   const enrollmentPlans: EnrollmentPlan[] = [];
@@ -2261,7 +2267,7 @@ You've completed the Building REST APIs course. You now have the skills to build
   // the given status. Enrollment dates and last activity vary by position.
   function planEnrollments(
     course: SeedCourse,
-    status: Status,
+    status: StudentStatus,
     stops: [student: number, lessonsDone: number][]
   ) {
     stops.forEach(([student, lessonsDone], i) => {
@@ -2297,35 +2303,46 @@ You've completed the Building REST APIs course. You now have the skills to build
             : lastActiveDaysAgo + daysTaken,
         lastActiveDaysAgo,
         lastActivity,
-        quizPattern: i,
+        position: i,
       });
     });
   }
 
   // Pairs consecutive students, starting from `first`, with where they stopped.
-  function from(first: number, lessonsDone: number[]) {
+  function consecutiveStudents(first: number, lessonsDone: number[]) {
     return lessonsDone.map((done, i): [number, number] => [first + i, done]);
   }
 
   // The large course: 52 new students on top of the original 4, for a second
   // page. Inactive students bunch up before the three quizzes (lessons 3, 8
   // and 12).
-  planEnrollments(typescriptCourse, "completed", from(0, Array(10).fill(19)));
+  planEnrollments(
+    typescriptCourse,
+    "completed",
+    consecutiveStudents(0, Array(10).fill(19))
+  );
   planEnrollments(
     typescriptCourse,
     "inactive",
-    from(10, [0, 0, 0, 1, 2, 2, 2, 3, 4, 5, 7, 7, 7, 8, 11, 11, 11, 13, 16, 18])
+    consecutiveStudents(
+      10,
+      [0, 0, 0, 1, 2, 2, 2, 3, 4, 5, 7, 7, 7, 8, 11, 11, 11, 13, 16, 18]
+    )
   );
-  planEnrollments(typescriptCourse, "notStarted", from(30, Array(9).fill(0)));
+  planEnrollments(
+    typescriptCourse,
+    "notStarted",
+    consecutiveStudents(30, Array(9).fill(0))
+  );
   planEnrollments(
     typescriptCourse,
     "inProgress",
-    from(39, [1, 2, 3, 4, 6, 7, 9, 11, 11, 12, 14, 16, 18])
+    consecutiveStudents(39, [1, 2, 3, 4, 6, 7, 9, 11, 11, 12, 14, 16, 18])
   );
 
   // The other courses share some of those students, often with a different
   // status, and enroll the remaining 8.
-  planEnrollments(nodeCourse, "completed", from(52, [20, 20]));
+  planEnrollments(nodeCourse, "completed", consecutiveStudents(52, [20, 20]));
   planEnrollments(nodeCourse, "inactive", [
     [0, 0],
     [1, 2],
@@ -2333,7 +2350,7 @@ You've completed the Building REST APIs course. You now have the skills to build
     [54, 9],
     [55, 15],
   ]);
-  planEnrollments(nodeCourse, "notStarted", from(56, [0, 0]));
+  planEnrollments(nodeCourse, "notStarted", consecutiveStudents(56, [0, 0]));
   planEnrollments(nodeCourse, "inProgress", [
     [39, 3],
     [40, 8],
@@ -2366,8 +2383,16 @@ You've completed the Building REST APIs course. You now have the skills to build
   ]);
   planEnrollments(draftCourseWithStudents, "inactive", [[15, 1]]);
 
-  planEnrollments(courseWithoutLessons, "notStarted", from(30, [0, 0]));
-  planEnrollments(courseWithoutLessons, "inactive", from(16, [0, 0]));
+  planEnrollments(
+    courseWithoutLessons,
+    "notStarted",
+    consecutiveStudents(30, [0, 0])
+  );
+  planEnrollments(
+    courseWithoutLessons,
+    "inactive",
+    consecutiveStudents(16, [0, 0])
+  );
 
   // Everyone signed up shortly before their first enrollment.
   const newStudents = studentNames.map((name, i) => {
@@ -2389,19 +2414,26 @@ You've completed the Building REST APIs course. You now have the skills to build
       .get();
   });
 
-  // How many questions each attempt got right, cycling through: full marks,
-  // exactly on the passing score where the quiz allows it, a retake that
-  // passes, two retakes, and a fail.
-  function correctCounts(quiz: SeedQuiz, pattern: number): number[] {
+  const quizPatterns = [
+    "fullMarks",
+    "exactlyPassing", // where the number of questions allows it
+    "passOnRetake",
+    "passOnThirdTry",
+    "fail",
+  ] as const;
+  type QuizPattern = (typeof quizPatterns)[number];
+
+  // How many questions each attempt got right.
+  function correctCounts(quiz: SeedQuiz, pattern: QuizPattern): number[] {
     const total = quiz.optionIds.filter((option) => option.correct).length;
     const toPass = Math.ceil(quiz.passingScore * total);
-    return [
-      [total],
-      [toPass],
-      [toPass - 1, toPass],
-      [0, toPass - 1, total],
-      [toPass - 1],
-    ][pattern % 5];
+    return {
+      fullMarks: [total],
+      exactlyPassing: [toPass],
+      passOnRetake: [toPass - 1, toPass],
+      passOnThirdTry: [0, toPass - 1, total],
+      fail: [toPass - 1],
+    }[pattern];
   }
 
   function recordAttempt(
@@ -2424,6 +2456,8 @@ You've completed the Building REST APIs course. You now have the skills to build
     const { course, lessonsDone, enrolledDaysAgo, lastActiveDaysAgo } = plan;
     const userId = newStudents[plan.student].id;
 
+    // completedAt stays empty even for finished students, as in the running
+    // app: completion is worked out from lesson progress.
     db.insert(schema.enrollments)
       .values({
         userId,
@@ -2447,7 +2481,10 @@ You've completed the Building REST APIs course. You now have the skills to build
       // Attempts come a couple of hours apart, before finishing the lesson.
       const quiz = course.quizzes.find((q) => q.lessonIndex === i);
       if (quiz) {
-        const counts = correctCounts(quiz, plan.quizPattern);
+        const counts = correctCounts(
+          quiz,
+          quizPatterns[plan.position % quizPatterns.length]
+        );
         counts.forEach((count, attempt) => {
           recordAttempt(
             userId,
@@ -2465,7 +2502,7 @@ You've completed the Building REST APIs course. You now have the skills to build
         .filter((q) => q.lessonIndex <= lessonsDone)
         .at(-1)!;
       const isStuck = quiz.lessonIndex === lessonsDone;
-      const [count] = correctCounts(quiz, isStuck ? 4 : 0);
+      const [count] = correctCounts(quiz, isStuck ? "fail" : "fullMarks");
       if (isStuck) markInProgress(userId, course.lessonIds[lessonsDone]);
       recordAttempt(userId, quiz, count, lastActiveDaysAgo);
     }
