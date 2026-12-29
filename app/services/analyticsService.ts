@@ -296,8 +296,8 @@ type LessonStop = {
   title: string;
   /** Inactive students whose first incomplete lesson is this one. */
   stoppedStudents: number;
-  /** Share of all enrolled students. Null when there are none. */
-  completionRate: number | null;
+  /** Share of all enrolled students who completed it. Null when there are none. */
+  completedByRate: number | null;
 };
 
 type ModuleStops = { id: number; title: string; lessons: LessonStop[] };
@@ -385,7 +385,7 @@ export function getCourseStoppingPoints(
       id: lesson.id,
       title: lesson.title,
       stoppedStudents: stoppedAt.get(lesson.id) ?? 0,
-      completionRate: percentage(completed.length, standings.length),
+      completedByRate: percentage(completed.length, standings.length),
     });
     byModule.set(module.id, module);
   }

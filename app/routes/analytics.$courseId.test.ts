@@ -250,7 +250,7 @@ describe("course analytics loader", () => {
     expect(result.stoppingPoints).toMatchObject([
       {
         title: "Module",
-        lessons: [{ title: "Lesson", stoppedStudents: 1, completionRate: 0 }],
+        lessons: [{ title: "Lesson", stoppedStudents: 1, completedByRate: 0 }],
       },
     ]);
   });

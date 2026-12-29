@@ -842,12 +842,12 @@ describe("analyticsService", () => {
       ]);
     });
 
-    /** Lesson title to stopped students, for every lesson in the course. */
-    function stops() {
+    /** Lesson title to one of its numbers, for every lesson in the course. */
+    function byLesson(field: "stoppedStudents" | "completedByRate") {
       return Object.fromEntries(
         getCourseStoppingPoints(base.course.id, NOW)
           .flatMap((module) => module.lessons)
-          .map((lesson) => [lesson.title, lesson.stoppedStudents])
+          .map((lesson) => [lesson.title, lesson[field]])
       );
     }
 
@@ -858,7 +858,11 @@ describe("analyticsService", () => {
       enroll(started.id, base.course.id, 40);
       completeLessons(started.id, [one], 30);
 
-      expect(stops()).toEqual({ "Lesson 1": 1, "Lesson 2": 1, "Lesson 3": 0 });
+      expect(byLesson("stoppedStudents")).toEqual({
+        "Lesson 1": 1,
+        "Lesson 2": 1,
+        "Lesson 3": 0,
+      });
     });
 
     it("stops at the first gap when lessons are completed out of order", () => {
@@ -866,7 +870,7 @@ describe("analyticsService", () => {
       enroll(base.user.id, base.course.id, 40);
       completeLessons(base.user.id, [three, one], 30);
 
-      expect(stops()).toEqual({
+      expect(byLesson("stoppedStudents")).toEqual({
         "Lesson 1": 0,
         "Lesson 2": 1,
         "Lesson 3": 0,
@@ -881,7 +885,7 @@ describe("analyticsService", () => {
       addLesson(earlier.id, "First", 1);
       enroll(base.user.id, base.course.id, 40);
 
-      expect(stops()).toEqual({ First: 1, Second: 0 });
+      expect(byLesson("stoppedStudents")).toEqual({ First: 1, Second: 0 });
     });
 
     it("does not count completed, in progress or not started students", () => {
@@ -894,17 +898,11 @@ describe("analyticsService", () => {
       completeLessons(base.user.id, lessons, 30);
       completeLessons(inProgress.id, [lessons[0]], 2);
 
-      expect(stops()).toEqual({ "Lesson 1": 0, "Lesson 2": 0 });
+      expect(byLesson("stoppedStudents")).toEqual({
+        "Lesson 1": 0,
+        "Lesson 2": 0,
+      });
     });
-
-    /** Lesson title to completion rate, for every lesson in the course. */
-    function completionRates() {
-      return Object.fromEntries(
-        getCourseStoppingPoints(base.course.id, NOW)
-          .flatMap((module) => module.lessons)
-          .map((lesson) => [lesson.title, lesson.completionRate])
-      );
-    }
 
     it("takes each lesson's completion rate from all enrolled students", () => {
       const lessons = addLessons(base.course.id, 3);
@@ -916,7 +914,7 @@ describe("analyticsService", () => {
       completeLessons(base.user.id, lessons.slice(0, 2), 2);
       completeLessons(inactive.id, [lessons[0]], 30);
 
-      expect(completionRates()).toEqual({
+      expect(byLesson("completedByRate")).toEqual({
         "Lesson 1": 50, // 2 of 4
         "Lesson 2": 25, // 1 of 4
         "Lesson 3": 0,
@@ -928,8 +926,14 @@ describe("analyticsService", () => {
       enroll(base.user.id, base.course.id, 40);
       completeLessons(createStudent().id, [lessons[0]], 30);
 
-      expect(stops()).toEqual({ "Lesson 1": 1, "Lesson 2": 0 });
-      expect(completionRates()).toEqual({ "Lesson 1": 0, "Lesson 2": 0 });
+      expect(byLesson("stoppedStudents")).toEqual({
+        "Lesson 1": 1,
+        "Lesson 2": 0,
+      });
+      expect(byLesson("completedByRate")).toEqual({
+        "Lesson 1": 0,
+        "Lesson 2": 0,
+      });
     });
 
     it("counts a student once despite duplicate enrollment rows", () => {
@@ -938,15 +942,21 @@ describe("analyticsService", () => {
       enroll(base.user.id, base.course.id, 40);
       completeLessons(base.user.id, [one], 30);
 
-      expect(stops()).toEqual({ "Lesson 1": 0, "Lesson 2": 1 });
-      expect(completionRates()).toEqual({ "Lesson 1": 100, "Lesson 2": 0 });
+      expect(byLesson("stoppedStudents")).toEqual({
+        "Lesson 1": 0,
+        "Lesson 2": 1,
+      });
+      expect(byLesson("completedByRate")).toEqual({
+        "Lesson 1": 100,
+        "Lesson 2": 0,
+      });
     });
 
     it("has no completion rates for a course with no students", () => {
       addLessons(base.course.id, 1);
 
-      expect(stops()).toEqual({ "Lesson 1": 0 });
-      expect(completionRates()).toEqual({ "Lesson 1": null });
+      expect(byLesson("stoppedStudents")).toEqual({ "Lesson 1": 0 });
+      expect(byLesson("completedByRate")).toEqual({ "Lesson 1": null });
     });
 
     it("is empty for a course with no lessons", () => {

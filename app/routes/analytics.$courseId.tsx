@@ -225,7 +225,7 @@ function StoppingPoints({
                         </div>
                       </td>
                       <td className="px-4 py-2">
-                        <ProgressBar value={lesson.completionRate} />
+                        <ProgressBar value={lesson.completedByRate} />
                       </td>
                     </tr>
                   ))}
