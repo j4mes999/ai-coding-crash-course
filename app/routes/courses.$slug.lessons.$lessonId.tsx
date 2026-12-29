@@ -285,12 +285,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
     if (currentUserId) {
       const best = getBestAttempt(currentUserId, quizRecord.id);
       if (best) {
-        // Judge the score, not the stored result: older attempts were passed or
-        // failed against a fixed 70% threshold.
-        bestAttempt = {
-          score: best.score,
-          passed: best.score >= quizRecord.passingScore,
-        };
+        bestAttempt = { score: best.score, passed: best.passed };
       }
     }
   }

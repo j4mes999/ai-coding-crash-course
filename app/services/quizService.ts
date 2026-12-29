@@ -287,6 +287,13 @@ export function deleteOption(id: number) {
   return db.delete(quizOptions).where(eq(quizOptions.id, id)).returning().get();
 }
 
+// ─── Pass Rule ───
+
+/** The one rule for passing a quiz: a score equal to the passing score passes. */
+export function isPassingScore(score: number, passingScore: number) {
+  return score >= passingScore;
+}
+
 // ─── Attempt Recording ───
 
 export function getAttemptById(id: number) {
@@ -313,16 +320,28 @@ export function getAttemptCountForQuiz(quizId: number) {
   return result?.count ?? 0;
 }
 
+/**
+ * The student's highest-scoring attempt. `passed` is judged against the quiz's
+ * current passing score, not read from the attempt: older attempts were stored
+ * under a fixed 70% threshold.
+ */
 export function getBestAttempt(userId: number, quizId: number) {
-  return db
-    .select()
+  const best = db
+    .select({ attempt: quizAttempts, passingScore: quizzes.passingScore })
     .from(quizAttempts)
+    .innerJoin(quizzes, eq(quizAttempts.quizId, quizzes.id))
     .where(
       and(eq(quizAttempts.userId, userId), eq(quizAttempts.quizId, quizId))
     )
     .orderBy(desc(quizAttempts.score))
     .limit(1)
     .get();
+  if (!best) return undefined;
+
+  return {
+    ...best.attempt,
+    passed: isPassingScore(best.attempt.score, best.passingScore),
+  };
 }
 
 export function getLatestAttempt(userId: number, quizId: number) {

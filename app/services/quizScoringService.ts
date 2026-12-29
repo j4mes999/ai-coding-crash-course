@@ -7,6 +7,7 @@ import {
   quizAttempts,
   quizAnswers,
 } from "~/db/schema";
+import { isPassingScore } from "~/services/quizService";
 
 function scoreMultipleChoiceQuestions(quizData: any, answers: any): any {
   let correctCount = 0;
@@ -115,7 +116,7 @@ export function getScore(quizId: any, answers: any): any {
     const totalQuestions = mcResult.total + tfResult.total;
     const overallScore = totalQuestions > 0 ? totalCorrect / totalQuestions : 0;
 
-    const passed = overallScore >= quiz.passingScore;
+    const passed = isPassingScore(overallScore, quiz.passingScore);
 
     let grade = "F";
     if (overallScore >= 0.9) {
@@ -228,7 +229,7 @@ export function computeResult(
     }
 
     const scoreValue = total > 0 ? correct / total : 0;
-    const passed = scoreValue >= quiz.passingScore;
+    const passed = isPassingScore(scoreValue, quiz.passingScore);
     const grade = calculateGrade(scoreValue);
 
     const attempt = db
