@@ -112,31 +112,45 @@ export const lessons = sqliteTable("lessons", {
     .$defaultFn(() => new Date().toISOString()),
 });
 
-export const enrollments = sqliteTable("enrollments", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: integer("user_id")
-    .notNull()
-    .references(() => users.id),
-  courseId: integer("course_id")
-    .notNull()
-    .references(() => courses.id),
-  enrolledAt: text("enrolled_at")
-    .notNull()
-    .$defaultFn(() => new Date().toISOString()),
-  completedAt: text("completed_at"),
-});
+export const enrollments = sqliteTable(
+  "enrollments",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => courses.id),
+    enrolledAt: text("enrolled_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+    completedAt: text("completed_at"),
+  },
+  (table) => [
+    index("enrollments_course_user_idx").on(table.courseId, table.userId),
+    index("enrollments_user_idx").on(table.userId),
+  ]
+);
 
-export const lessonProgress = sqliteTable("lesson_progress", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: integer("user_id")
-    .notNull()
-    .references(() => users.id),
-  lessonId: integer("lesson_id")
-    .notNull()
-    .references(() => lessons.id),
-  status: text("status").notNull().$type<LessonProgressStatus>(),
-  completedAt: text("completed_at"),
-});
+export const lessonProgress = sqliteTable(
+  "lesson_progress",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    lessonId: integer("lesson_id")
+      .notNull()
+      .references(() => lessons.id),
+    status: text("status").notNull().$type<LessonProgressStatus>(),
+    completedAt: text("completed_at"),
+  },
+  (table) => [
+    index("lesson_progress_lesson_user_idx").on(table.lessonId, table.userId),
+    index("lesson_progress_user_idx").on(table.userId),
+  ]
+);
 
 export const quizzes = sqliteTable("quizzes", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -166,20 +180,27 @@ export const quizOptions = sqliteTable("quiz_options", {
   isCorrect: integer("is_correct", { mode: "boolean" }).notNull(),
 });
 
-export const quizAttempts = sqliteTable("quiz_attempts", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: integer("user_id")
-    .notNull()
-    .references(() => users.id),
-  quizId: integer("quiz_id")
-    .notNull()
-    .references(() => quizzes.id),
-  score: real("score").notNull(),
-  passed: integer("passed", { mode: "boolean" }).notNull(),
-  attemptedAt: text("attempted_at")
-    .notNull()
-    .$defaultFn(() => new Date().toISOString()),
-});
+export const quizAttempts = sqliteTable(
+  "quiz_attempts",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    quizId: integer("quiz_id")
+      .notNull()
+      .references(() => quizzes.id),
+    score: real("score").notNull(),
+    passed: integer("passed", { mode: "boolean" }).notNull(),
+    attemptedAt: text("attempted_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (table) => [
+    index("quiz_attempts_quiz_user_idx").on(table.quizId, table.userId),
+    index("quiz_attempts_user_idx").on(table.userId),
+  ]
+);
 
 export const quizAnswers = sqliteTable("quiz_answers", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -310,17 +331,27 @@ export const comments = sqliteTable(
   ]
 );
 
-export const videoWatchEvents = sqliteTable("video_watch_events", {
-  id: integer("id").primaryKey({ autoIncrement: true }),
-  userId: integer("user_id")
-    .notNull()
-    .references(() => users.id),
-  lessonId: integer("lesson_id")
-    .notNull()
-    .references(() => lessons.id),
-  eventType: text("event_type").notNull(),
-  positionSeconds: real("position_seconds").notNull(),
-  createdAt: text("created_at")
-    .notNull()
-    .$defaultFn(() => new Date().toISOString()),
-});
+export const videoWatchEvents = sqliteTable(
+  "video_watch_events",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    userId: integer("user_id")
+      .notNull()
+      .references(() => users.id),
+    lessonId: integer("lesson_id")
+      .notNull()
+      .references(() => lessons.id),
+    eventType: text("event_type").notNull(),
+    positionSeconds: real("position_seconds").notNull(),
+    createdAt: text("created_at")
+      .notNull()
+      .$defaultFn(() => new Date().toISOString()),
+  },
+  (table) => [
+    index("video_watch_events_lesson_user_idx").on(
+      table.lessonId,
+      table.userId
+    ),
+    index("video_watch_events_user_idx").on(table.userId),
+  ]
+);
