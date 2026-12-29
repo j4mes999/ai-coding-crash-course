@@ -109,22 +109,35 @@ function completeLessons(
   }
 }
 
-function attemptQuiz(userId: number, lessonId: number, daysAgo: number) {
-  const quiz = testDb
+function addQuiz(lessonId: number, title: string, passingScore = 0.7) {
+  return testDb
     .insert(schema.quizzes)
-    .values({ lessonId, title: "Quiz", passingScore: 0.7 })
+    .values({ lessonId, title, passingScore })
     .returning()
     .get();
+}
+
+/** The stored result defaults to a fail, since it should never matter. */
+function recordAttempt(
+  userId: number,
+  quizId: number,
+  score: number,
+  { passed = false, daysAgo = 1 } = {}
+) {
   testDb
     .insert(schema.quizAttempts)
     .values({
       userId,
-      quizId: quiz.id,
-      score: 0.5,
-      passed: false,
+      quizId,
+      score,
+      passed,
       attemptedAt: daysBeforeNow(daysAgo),
     })
     .run();
+}
+
+function attemptQuiz(userId: number, lessonId: number, daysAgo: number) {
+  recordAttempt(userId, addQuiz(lessonId, "Quiz").id, 0.5, { daysAgo });
 }
 
 function watchVideo(userId: number, lessonId: number, daysAgo: number) {
@@ -977,35 +990,14 @@ describe("analyticsService", () => {
       enroll(base.user.id, base.course.id);
     });
 
-    function addQuiz(title: string, passingScore = 0.7, lessonId = lesson.id) {
-      return testDb
-        .insert(schema.quizzes)
-        .values({ lessonId, title, passingScore })
-        .returning()
-        .get();
-    }
-
-    /** The stored result defaults to a fail, since it should never matter. */
-    function attempt(
-      userId: number,
-      quizId: number,
-      score: number,
-      passed = false
-    ) {
-      testDb
-        .insert(schema.quizAttempts)
-        .values({ userId, quizId, score, passed })
-        .run();
-    }
-
     it("counts each student once, on their best attempt", () => {
-      const quiz = addQuiz("Quiz");
+      const quiz = addQuiz(lesson.id, "Quiz");
       const other = createStudent();
       enroll(other.id, base.course.id);
-      attempt(base.user.id, quiz.id, 0.2);
-      attempt(base.user.id, quiz.id, 0.9);
-      attempt(base.user.id, quiz.id, 0.4);
-      attempt(other.id, quiz.id, 0.5);
+      recordAttempt(base.user.id, quiz.id, 0.2);
+      recordAttempt(base.user.id, quiz.id, 0.9);
+      recordAttempt(base.user.id, quiz.id, 0.4);
+      recordAttempt(other.id, quiz.id, 0.5);
 
       expect(getCourseQuizResults(base.course.id)).toMatchObject([
         {
@@ -1018,11 +1010,11 @@ describe("analyticsService", () => {
     });
 
     it("passes a best score exactly at the quiz's own passing score", () => {
-      const quiz = addQuiz("Quiz", 0.8);
+      const quiz = addQuiz(lesson.id, "Quiz", 0.8);
       const justUnder = createStudent();
       enroll(justUnder.id, base.course.id);
-      attempt(base.user.id, quiz.id, 0.8);
-      attempt(justUnder.id, quiz.id, 0.79);
+      recordAttempt(base.user.id, quiz.id, 0.8);
+      recordAttempt(justUnder.id, quiz.id, 0.79);
 
       expect(getCourseQuizResults(base.course.id)).toMatchObject([
         { passingPercentage: 80, studentsAttempted: 2, passRate: 50 },
@@ -1030,10 +1022,10 @@ describe("analyticsService", () => {
     });
 
     it("judges older attempts by their score, not their stored result", () => {
-      const lenient = addQuiz("Lenient", 0.5);
-      const strict = addQuiz("Strict", 0.9);
-      attempt(base.user.id, lenient.id, 0.6, false);
-      attempt(base.user.id, strict.id, 0.8, true);
+      const lenient = addQuiz(lesson.id, "Lenient", 0.5);
+      const strict = addQuiz(lesson.id, "Strict", 0.9);
+      recordAttempt(base.user.id, lenient.id, 0.6);
+      recordAttempt(base.user.id, strict.id, 0.8, { passed: true });
 
       expect(getCourseQuizResults(base.course.id)).toMatchObject([
         { title: "Lenient", passRate: 100 },
@@ -1042,9 +1034,9 @@ describe("analyticsService", () => {
     });
 
     it("ignores attempts by people who are not enrolled", () => {
-      const quiz = addQuiz("Quiz");
-      attempt(base.user.id, quiz.id, 0.6);
-      attempt(createStudent().id, quiz.id, 1);
+      const quiz = addQuiz(lesson.id, "Quiz");
+      recordAttempt(base.user.id, quiz.id, 0.6);
+      recordAttempt(createStudent().id, quiz.id, 1);
 
       expect(getCourseQuizResults(base.course.id)).toMatchObject([
         { studentsAttempted: 1, passRate: 0, averageBestScore: 60 },
@@ -1052,9 +1044,9 @@ describe("analyticsService", () => {
     });
 
     it("counts a student once despite duplicate enrollment rows", () => {
-      const quiz = addQuiz("Quiz");
+      const quiz = addQuiz(lesson.id, "Quiz");
       enroll(base.user.id, base.course.id);
-      attempt(base.user.id, quiz.id, 0.6);
+      recordAttempt(base.user.id, quiz.id, 0.6);
 
       expect(getCourseQuizResults(base.course.id)).toMatchObject([
         { studentsAttempted: 1, averageBestScore: 60 },
@@ -1062,7 +1054,7 @@ describe("analyticsService", () => {
     });
 
     it("has no pass rate or average score for a quiz with no attempts", () => {
-      addQuiz("Quiz");
+      addQuiz(lesson.id, "Quiz");
 
       expect(getCourseQuizResults(base.course.id)).toMatchObject([
         { studentsAttempted: 0, passRate: null, averageBestScore: null },
@@ -1072,9 +1064,9 @@ describe("analyticsService", () => {
     it("lists quizzes in course order, leaving out other courses", () => {
       const course = createCourse("Ordered");
       const [first, second] = addLessons(course.id, 2);
-      addQuiz("On lesson 2", 0.7, second.id);
-      addQuiz("On lesson 1", 0.7, first.id);
-      addQuiz("Elsewhere");
+      addQuiz(second.id, "On lesson 2");
+      addQuiz(first.id, "On lesson 1");
+      addQuiz(lesson.id, "Elsewhere");
 
       expect(
         getCourseQuizResults(course.id).map((q) => [q.title, q.lessonTitle])
@@ -1192,40 +1184,16 @@ describe("analyticsService", () => {
       ]);
     });
 
-    function addQuiz(title: string, lessonId: number, passingScore = 0.7) {
-      return testDb
-        .insert(schema.quizzes)
-        .values({ lessonId, title, passingScore })
-        .returning()
-        .get();
-    }
-
-    function attempt(
-      quizId: number,
-      score: number,
-      daysAgo: number,
-      passed = false,
-      userId = base.user.id
-    ) {
-      testDb
-        .insert(schema.quizAttempts)
-        .values({
-          userId,
-          quizId,
-          score,
-          passed,
-          attemptedAt: daysBeforeNow(daysAgo),
-        })
-        .run();
-    }
-
     it("lists every attempt, quizzes in course order and oldest first", () => {
-      const later = addQuiz("Later quiz", lessons[2].id);
-      const earlier = addQuiz("Earlier quiz", lessons[0].id);
-      attempt(later.id, 1, 9);
-      attempt(earlier.id, 0.9, 3);
-      attempt(earlier.id, 0.4, 8);
-      attempt(earlier.id, 1, 5, true, createStudent().id);
+      const later = addQuiz(lessons[2].id, "Later quiz");
+      const earlier = addQuiz(lessons[0].id, "Earlier quiz");
+      recordAttempt(base.user.id, later.id, 1, { daysAgo: 9 });
+      recordAttempt(base.user.id, earlier.id, 0.9, { daysAgo: 3 });
+      recordAttempt(base.user.id, earlier.id, 0.4, { daysAgo: 8 });
+      recordAttempt(createStudent().id, earlier.id, 1, {
+        daysAgo: 5,
+        passed: true,
+      });
 
       expect(getStudent()!.quizAttempts).toMatchObject([
         {
@@ -1250,9 +1218,9 @@ describe("analyticsService", () => {
     });
 
     it("judges attempts by the current passing score, not the stored result", () => {
-      const quiz = addQuiz("Quiz", lessons[0].id, 0.8);
-      attempt(quiz.id, 0.75, 9, true);
-      attempt(quiz.id, 0.8, 8, false);
+      const quiz = addQuiz(lessons[0].id, "Quiz", 0.8);
+      recordAttempt(base.user.id, quiz.id, 0.75, { daysAgo: 9, passed: true });
+      recordAttempt(base.user.id, quiz.id, 0.8, { daysAgo: 8 });
 
       expect(
         getStudent()!.quizAttempts.map((a) => [a.scorePercentage, a.passed])
@@ -1265,10 +1233,10 @@ describe("analyticsService", () => {
     it("leaves out activity in other courses", () => {
       const other = createCourse("Other");
       const otherLessons = addLessons(other.id, 1);
-      const otherQuiz = addQuiz("Other quiz", otherLessons[0].id);
+      const otherQuiz = addQuiz(otherLessons[0].id, "Other quiz");
       enroll(base.user.id, other.id, 40);
       completeLessons(base.user.id, otherLessons, 2);
-      attempt(otherQuiz.id, 1, 1);
+      recordAttempt(base.user.id, otherQuiz.id, 1, { daysAgo: 1 });
 
       const student = getStudent()!;
 
