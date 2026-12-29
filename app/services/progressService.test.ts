@@ -22,6 +22,7 @@ import {
   getCompletedLessonCount,
   getTotalLessonCount,
   isLessonCompleted,
+  isCourseCompleted,
   getNextIncompleteLesson,
 } from "./progressService";
 
@@ -425,6 +426,75 @@ describe("progressService", () => {
 
     it("returns 0 for a course with no lessons", () => {
       expect(getTotalLessonCount(base.course.id)).toBe(0);
+    });
+  });
+
+  describe("isCourseCompleted", () => {
+    it("is true when every lesson across all modules is completed", () => {
+      const m1 = createModuleWithLessons(base.course.id, "Module 1", 1, 2);
+      const m2 = createModuleWithLessons(base.course.id, "Module 2", 2, 1);
+
+      for (const lesson of [...m1.lessons, ...m2.lessons]) {
+        markLessonComplete(base.user.id, lesson.id);
+      }
+
+      expect(isCourseCompleted(base.user.id, base.course.id)).toBe(true);
+    });
+
+    it("is false when only some lessons are completed", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 2);
+
+      markLessonComplete(base.user.id, lessons[0].id);
+      markLessonInProgress(base.user.id, lessons[1].id);
+
+      expect(isCourseCompleted(base.user.id, base.course.id)).toBe(false);
+    });
+
+    it("is false when no lessons are completed", () => {
+      createModuleWithLessons(base.course.id, "Module 1", 1, 2);
+
+      expect(isCourseCompleted(base.user.id, base.course.id)).toBe(false);
+    });
+
+    it("is false for a course with no lessons", () => {
+      expect(isCourseCompleted(base.user.id, base.course.id)).toBe(false);
+    });
+
+    it("returns to false when a lesson is added after completion", () => {
+      const { module, lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+      markLessonComplete(base.user.id, lessons[0].id);
+      expect(isCourseCompleted(base.user.id, base.course.id)).toBe(true);
+
+      testDb
+        .insert(schema.lessons)
+        .values({ moduleId: module.id, title: "New lesson", position: 2 })
+        .run();
+
+      expect(isCourseCompleted(base.user.id, base.course.id)).toBe(false);
+    });
+
+    it("is false when one lesson remains but progress rounds to 100%", () => {
+      const { lessons } = createModuleWithLessons(base.course.id, "Module 1", 1, 200);
+      for (const lesson of lessons.slice(1)) {
+        markLessonComplete(base.user.id, lesson.id);
+      }
+
+      expect(calculateProgress(base.user.id, base.course.id, false, false)).toBe(100);
+      expect(isCourseCompleted(base.user.id, base.course.id)).toBe(false);
+    });
+
+    it("ignores the stored enrollment completion date", () => {
+      createModuleWithLessons(base.course.id, "Module 1", 1, 1);
+      testDb
+        .insert(schema.enrollments)
+        .values({
+          userId: base.user.id,
+          courseId: base.course.id,
+          completedAt: "2026-01-01T00:00:00.000Z",
+        })
+        .run();
+
+      expect(isCourseCompleted(base.user.id, base.course.id)).toBe(false);
     });
   });
 

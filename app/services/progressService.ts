@@ -230,6 +230,18 @@ export function isLessonCompleted(userId: number, lessonId: number) {
   return progress?.status === LessonProgressStatus.Completed;
 }
 
+/**
+ * The one rule for whether a student has completed a course: every lesson the
+ * course has now is completed. Calculated live, so adding a lesson reopens the
+ * course; a course with no lessons is never completed.
+ */
+export function isCourseCompleted(userId: number, courseId: number) {
+  return (
+    getTotalLessonCount(courseId) > 0 &&
+    getNextIncompleteLesson(userId, courseId) === null
+  );
+}
+
 export function getNextIncompleteLesson(userId: number, courseId: number) {
   const courseModules = db
     .select()

@@ -34,7 +34,7 @@ import {
   moveLessonToModule,
 } from "~/services/lessonService";
 import { getEnrollmentCountForCourse, getCourseEnrolledStudents } from "~/services/enrollmentService";
-import { calculateProgress } from "~/services/progressService";
+import { calculateProgress, isCourseCompleted } from "~/services/progressService";
 import { getQuizByLessonId, getBestAttempt } from "~/services/quizService";
 import { getCurrentUserId } from "~/lib/session";
 import { getUserById } from "~/services/userService";
@@ -177,7 +177,7 @@ export async function loader({ params, request }: Route.LoaderArgs) {
       name: studentUser?.name ?? "Unknown",
       email: studentUser?.email ?? "",
       enrolledAt: enrollment.enrolledAt,
-      completedAt: enrollment.completedAt,
+      isCompleted: isCourseCompleted(enrollment.userId, courseId),
       progress,
       quizScores,
     };
@@ -1614,7 +1614,7 @@ export default function InstructorCourseEditor({
                               </div>
                             </td>
                             <td className="px-4 py-3">
-                              {student.completedAt ? (
+                              {student.isCompleted ? (
                                 <span className="inline-flex items-center rounded-full bg-green-100 px-2.5 py-0.5 text-xs font-medium text-green-800 dark:bg-green-900/30 dark:text-green-400">
                                   Completed
                                 </span>

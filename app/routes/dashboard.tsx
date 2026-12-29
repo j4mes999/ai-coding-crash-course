@@ -1,7 +1,7 @@
 import { Link } from "react-router";
 import type { Route } from "./+types/dashboard";
 import { getUserEnrolledCourses } from "~/services/enrollmentService";
-import { calculateProgress, getCompletedLessonCount, getTotalLessonCount, getNextIncompleteLesson } from "~/services/progressService";
+import { calculateProgress, getCompletedLessonCount, getTotalLessonCount, getNextIncompleteLesson, isCourseCompleted } from "~/services/progressService";
 import { getCurrentUserId } from "~/lib/session";
 import { Card, CardContent, CardFooter, CardHeader } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
@@ -44,7 +44,7 @@ export async function loader({ request }: Route.LoaderArgs) {
       currentUserId,
       enrollment.courseId
     );
-    const isCompleted = enrollment.completedAt !== null;
+    const isCompleted = isCourseCompleted(currentUserId, enrollment.courseId);
 
     return {
       ...enrollment,
