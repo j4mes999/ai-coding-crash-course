@@ -13,7 +13,6 @@ export const STUDENT_STATUSES = [
 
 export type StudentStatus = (typeof STUDENT_STATUSES)[number];
 
-/** The first is the default. */
 export const STUDENT_SORTS = [
   "inactive_first",
   "progress_asc",
@@ -23,6 +22,8 @@ export const STUDENT_SORTS = [
 ] as const;
 
 export type StudentSort = (typeof STUDENT_SORTS)[number];
+
+export const DEFAULT_STUDENT_SORT: StudentSort = "inactive_first";
 
 export const STUDENTS_PER_PAGE = 50;
 

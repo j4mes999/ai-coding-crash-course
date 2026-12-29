@@ -291,7 +291,12 @@ export function getAnalyticsOverview(courseIds: number[], now: Date) {
 
 // ─── Student list ───
 
-type ListedStudent = StudentStanding & { name: string; email: string };
+type ListedStudent = Omit<StudentStanding, "progress"> & {
+  name: string;
+  email: string;
+  /** Rounded percentage. Null when the course has no lessons. */
+  progress: number | null;
+};
 
 function getEnrolledUsers(courseId: number) {
   const rows = db
@@ -306,7 +311,8 @@ function getEnrolledUsers(courseId: number) {
 
 type StudentOrder = (a: ListedStudent, b: ListedStudent) => number;
 
-const byProgress: StudentOrder = (a, b) => a.progress - b.progress;
+const byProgress: StudentOrder = (a, b) =>
+  (a.progress ?? 0) - (b.progress ?? 0);
 
 /** Longest quiet first. ISO strings in UTC sort chronologically. */
 const byActivity: StudentOrder = (a, b) =>
@@ -345,10 +351,14 @@ export function getCourseStudents(
   const enrolledUsers = getEnrolledUsers(courseId);
   const enrolled = getStudentStandings([courseId], now).map((standing) => {
     const { name, email } = enrolledUsers.get(standing.userId)!;
-    return { ...standing, name, email };
+    const progress = percentage(
+      standing.completedLessons,
+      standing.totalLessons
+    );
+    return { ...standing, name, email, progress };
   });
 
-  const term = search.trim().toLowerCase();
+  const term = search.toLowerCase();
   const matches = enrolled
     .filter(
       (student) =>

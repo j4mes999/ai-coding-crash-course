@@ -584,6 +584,22 @@ describe("analyticsService", () => {
       });
     });
 
+    it("has no progress for students in a course with no lessons", () => {
+      const empty = createCourse("No lessons");
+      enroll(base.user.id, empty.id);
+
+      const { students } = getCourseStudents(
+        empty.id,
+        "",
+        null,
+        "inactive_first",
+        1,
+        NOW
+      );
+
+      expect(students[0].progress).toBeNull();
+    });
+
     it("puts inactive students first, then the longest quiet", () => {
       const finished = createStudent("Finished");
       enroll(finished.id, base.course.id, 90);

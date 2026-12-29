@@ -4,6 +4,7 @@ import type { Route } from "./+types/analytics.$courseId";
 import { getCourseStudents } from "~/services/analyticsService";
 import { getCourseById } from "~/services/courseService";
 import {
+  DEFAULT_STUDENT_SORT,
   INACTIVE_AFTER_DAYS,
   STUDENT_SORTS,
   STUDENT_STATUSES,
@@ -30,7 +31,7 @@ const courseAnalyticsParamsSchema = z.object({
 const studentListSchema = z.object({
   q: z.string().trim().catch(""),
   status: z.enum(STUDENT_STATUSES).nullable().catch(null),
-  sort: z.enum(STUDENT_SORTS).catch(STUDENT_SORTS[0]),
+  sort: z.enum(STUDENT_SORTS).catch(DEFAULT_STUDENT_SORT),
   page: z.coerce.number().int().min(1).catch(1),
 });
 
@@ -134,7 +135,7 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
     const params = new URLSearchParams();
     if (search) params.set("q", search);
     if (status) params.set("status", status);
-    if (sort !== STUDENT_SORTS[0]) params.set("sort", sort);
+    if (sort !== DEFAULT_STUDENT_SORT) params.set("sort", sort);
     if (target > 1) params.set("page", String(target));
     return `/analytics/${course.id}?${params}`;
   }
@@ -284,13 +285,7 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
                               </p>
                             </td>
                             <td className="px-4 py-3">
-                              <ProgressBar
-                                value={
-                                  student.totalLessons === 0
-                                    ? null
-                                    : student.progress
-                                }
-                              />
+                              <ProgressBar value={student.progress} />
                             </td>
                             <td className="px-4 py-3">
                               <StudentStatusBadge status={student.status} />
