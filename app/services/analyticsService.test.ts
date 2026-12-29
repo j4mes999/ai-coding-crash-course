@@ -1024,7 +1024,7 @@ describe("analyticsService", () => {
       attempt(justUnder.id, quiz.id, 0.79);
 
       expect(getCourseQuizResults(base.course.id)).toMatchObject([
-        { passingScore: 80, studentsAttempted: 2, passRate: 50 },
+        { passingPercentage: 80, studentsAttempted: 2, passRate: 50 },
       ]);
     });
 

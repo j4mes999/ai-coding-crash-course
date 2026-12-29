@@ -282,7 +282,7 @@ function QuizResults({
                     <td className="px-4 py-3">
                       <p className="font-medium">{quiz.title}</p>
                       <p className="text-xs text-muted-foreground">
-                        {quiz.lessonTitle} · {quiz.passingScore}% to pass
+                        {quiz.lessonTitle} · {quiz.passingPercentage}% to pass
                       </p>
                     </td>
                     <td className="px-4 py-3">{quiz.studentsAttempted}</td>

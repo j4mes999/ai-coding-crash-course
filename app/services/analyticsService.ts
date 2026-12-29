@@ -459,7 +459,7 @@ export function getCourseQuizResults(courseId: number) {
       return {
         ...quiz,
         /** Rounded percentage needed to pass. */
-        passingScore: Math.round(passingScore * 100),
+        passingPercentage: Math.round(passingScore * 100),
         studentsAttempted: scores.length,
         /** Share of the students who attempted it. Null when none have. */
         passRate: percentage(passed.length, scores.length),
