@@ -1,6 +1,11 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { createTestDb, seedBaseData } from "~/test/setup";
 import * as schema from "~/db/schema";
+import {
+  STUDENT_SORTS,
+  type StudentSort,
+  type StudentStatus,
+} from "~/lib/analytics";
 
 let testDb: ReturnType<typeof createTestDb>;
 let base: ReturnType<typeof seedBaseData>;
@@ -12,7 +17,11 @@ vi.mock("~/db", () => ({
 }));
 
 // Import after mock so the module picks up our test db
-import { getAnalyticsOverview, getStudentStandings } from "./analyticsService";
+import {
+  getAnalyticsOverview,
+  getCourseStudents,
+  getStudentStandings,
+} from "./analyticsService";
 import { isCourseCompleted } from "./progressService";
 
 const NOW = new Date("2026-06-30T12:00:00.000Z");
@@ -23,13 +32,13 @@ function daysBeforeNow(days: number) {
 
 let created = 0;
 
-function createStudent() {
+function createStudent(name?: string, email?: string) {
   created += 1;
   return testDb
     .insert(schema.users)
     .values({
-      name: `Student ${created}`,
-      email: `student-${created}@example.com`,
+      name: name ?? `Student ${created}`,
+      email: email ?? `student-${created}@example.com`,
       role: schema.UserRole.Student,
     })
     .returning()
@@ -536,6 +545,248 @@ describe("analyticsService", () => {
 
       expect(courses.map((course) => course.title)).toEqual(["Taken"]);
       expect(totals.enrollments).toBe(1);
+    });
+  });
+
+  describe("the student list", () => {
+    let lessons: { id: number }[];
+
+    beforeEach(() => {
+      lessons = addLessons(base.course.id, 4);
+    });
+
+    function names(result: ReturnType<typeof getCourseStudents>) {
+      return result.students.map((student) => student.name);
+    }
+
+    it("shows who each student is and where they stand", () => {
+      const ada = createStudent("Ada Park", "ada@example.com");
+      enroll(ada.id, base.course.id, 10);
+      completeLessons(ada.id, [lessons[0]], 3);
+
+      const { students } = getCourseStudents(
+        base.course.id,
+        "",
+        null,
+        "inactive_first",
+        1,
+        NOW
+      );
+
+      expect(students).toHaveLength(1);
+      expect(students[0]).toMatchObject({
+        userId: ada.id,
+        name: "Ada Park",
+        email: "ada@example.com",
+        progress: 25,
+        status: "in_progress",
+        lastActivityAt: daysBeforeNow(3),
+      });
+    });
+
+    it("puts inactive students first, then the longest quiet", () => {
+      const finished = createStudent("Finished");
+      enroll(finished.id, base.course.id, 90);
+      completeLessons(finished.id, lessons, 80);
+      enroll(createStudent("Recent").id, base.course.id, 2);
+      enroll(createStudent("Quiet").id, base.course.id, 20);
+      enroll(createStudent("Quietest").id, base.course.id, 40);
+
+      const result = getCourseStudents(
+        base.course.id,
+        "",
+        null,
+        "inactive_first",
+        1,
+        NOW
+      );
+
+      expect(names(result)).toEqual([
+        "Quietest",
+        "Quiet",
+        "Finished",
+        "Recent",
+      ]);
+    });
+
+    describe("search and status filter", () => {
+      beforeEach(() => {
+        const ada = createStudent("Ada Park", "ada@example.com");
+        enroll(ada.id, base.course.id, 40);
+        const ben = createStudent("Ben Shaw", "ben@parkside.test");
+        enroll(ben.id, base.course.id, 2);
+        const cleo = createStudent("Cleo Diaz", "cleo@example.com");
+        enroll(cleo.id, base.course.id, 2);
+        completeLessons(cleo.id, lessons, 1);
+        const dev = createStudent("Dev Rao", "dev@example.com");
+        enroll(dev.id, base.course.id, 2);
+        completeLessons(dev.id, [lessons[0]], 1);
+      });
+
+      function find(search: string, status: StudentStatus | null) {
+        return names(
+          getCourseStudents(
+            base.course.id,
+            search,
+            status,
+            "inactive_first",
+            1,
+            NOW
+          )
+        );
+      }
+
+      it("searches by name or email, ignoring case", () => {
+        expect(find("PARK", null)).toEqual(["Ada Park", "Ben Shaw"]);
+        expect(find("cleo@", null)).toEqual(["Cleo Diaz"]);
+      });
+
+      it("treats wildcard characters in a search as plain text", () => {
+        expect(find("%", null)).toEqual([]);
+        expect(find("_", null)).toEqual([]);
+      });
+
+      it.each([
+        ["inactive", "Ada Park"],
+        ["not_started", "Ben Shaw"],
+        ["completed", "Cleo Diaz"],
+        ["in_progress", "Dev Rao"],
+      ] as const)("filters by the status %s", (status, name) => {
+        expect(find("", status)).toEqual([name]);
+      });
+
+      it("applies the search and the status together", () => {
+        expect(find("park", "not_started")).toEqual(["Ben Shaw"]);
+      });
+
+      it("tells no matches apart from no students", () => {
+        const empty = createCourse("Empty");
+
+        const noMatches = getCourseStudents(
+          base.course.id,
+          "nobody",
+          null,
+          "inactive_first",
+          1,
+          NOW
+        );
+        const noStudents = getCourseStudents(
+          empty.id,
+          "",
+          null,
+          "inactive_first",
+          1,
+          NOW
+        );
+
+        expect(noMatches).toMatchObject({
+          students: [],
+          matchCount: 0,
+          enrolledCount: 4,
+        });
+        expect(noStudents).toMatchObject({
+          students: [],
+          matchCount: 0,
+          enrolledCount: 0,
+        });
+      });
+    });
+
+    describe("sorting", () => {
+      function sorted(sort: StudentSort) {
+        return names(getCourseStudents(base.course.id, "", null, sort, 1, NOW));
+      }
+
+      it("orders by progress or last activity, in either direction", () => {
+        const low = createStudent("Low");
+        enroll(low.id, base.course.id, 60);
+        completeLessons(low.id, lessons.slice(0, 1), 5);
+        const high = createStudent("High");
+        enroll(high.id, base.course.id, 60);
+        completeLessons(high.id, lessons.slice(0, 3), 30);
+        const mid = createStudent("Mid");
+        enroll(mid.id, base.course.id, 60);
+        completeLessons(mid.id, lessons.slice(0, 2), 1);
+
+        expect(sorted("progress_asc")).toEqual(["Low", "Mid", "High"]);
+        expect(sorted("progress_desc")).toEqual(["High", "Mid", "Low"]);
+        expect(sorted("activity_asc")).toEqual(["High", "Low", "Mid"]);
+        expect(sorted("activity_desc")).toEqual(["Mid", "Low", "High"]);
+      });
+
+      it("breaks ties by name", () => {
+        for (const name of ["Cy", "Al", "Bo"]) {
+          enroll(createStudent(name).id, base.course.id, 2);
+        }
+
+        for (const sort of STUDENT_SORTS) {
+          expect(sorted(sort)).toEqual(["Al", "Bo", "Cy"]);
+        }
+      });
+    });
+
+    describe("paging", () => {
+      function getPage(page: number, search = "") {
+        return getCourseStudents(
+          base.course.id,
+          search,
+          null,
+          "inactive_first",
+          page,
+          NOW
+        );
+      }
+
+      function enrollMany(count: number) {
+        for (let i = 1; i <= count; i++) {
+          const name = `Learner ${String(i).padStart(3, "0")}`;
+          enroll(createStudent(name).id, base.course.id, 2);
+        }
+      }
+
+      it("shows 50 students per page and the rest on the last", () => {
+        enrollMany(51);
+
+        const first = getPage(1);
+        const second = getPage(2);
+
+        expect(first.students).toHaveLength(50);
+        expect(first).toMatchObject({ page: 1, pageCount: 2, matchCount: 51 });
+        expect(names(second)).toEqual(["Learner 051"]);
+        expect(second).toMatchObject({ page: 2, pageCount: 2, matchCount: 51 });
+      });
+
+      it("fits exactly 50 students on one page", () => {
+        enrollMany(50);
+
+        expect(getPage(1)).toMatchObject({ pageCount: 1, matchCount: 50 });
+      });
+
+      it("counts pages from the students who match", () => {
+        enrollMany(51);
+
+        expect(getPage(1, "Learner 00")).toMatchObject({
+          pageCount: 1,
+          matchCount: 9,
+        });
+      });
+
+      it("falls back to the first page when the page does not exist", () => {
+        enrollMany(51);
+
+        const result = getPage(3);
+
+        expect(result.page).toBe(1);
+        expect(result.students[0].name).toBe("Learner 001");
+      });
+
+      it("has one empty page when there are no students", () => {
+        expect(getPage(1)).toMatchObject({
+          students: [],
+          page: 1,
+          pageCount: 1,
+        });
+      });
     });
   });
 });

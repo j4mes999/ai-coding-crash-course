@@ -39,6 +39,7 @@ export default [
       "routes/instructor.$courseId.students.tsx"
     ),
     route("analytics", "routes/analytics.tsx"),
+    route("analytics/:courseId", "routes/analytics.$courseId.tsx"),
     route("admin/users", "routes/admin.users.tsx"),
     route("admin/courses", "routes/admin.courses.tsx"),
     route("admin/categories", "routes/admin.categories.tsx"),

@@ -1,10 +1,14 @@
 import { isRouteErrorResponse, Link } from "react-router";
 import type { Route } from "./+types/analytics";
 import { getAnalyticsOverview } from "~/services/analyticsService";
-import { getAllCourses, getCoursesByInstructor } from "~/services/courseService";
-import { INACTIVE_AFTER_DAYS } from "~/lib/analytics";
+import {
+  getAllCourses,
+  getCoursesByInstructor,
+} from "~/services/courseService";
+import { formatPercentage, INACTIVE_AFTER_DAYS } from "~/lib/analytics";
 import { requireInstructorOrAdmin } from "~/lib/access.server";
 import { CourseStatusBadge } from "~/components/course-status-badge";
+import { ProgressBar } from "~/components/progress-bar";
 import { StarRating } from "~/components/star-rating";
 import { Card, CardContent } from "~/components/ui/card";
 import { Button } from "~/components/ui/button";
@@ -30,12 +34,13 @@ export async function loader({ request }: Route.LoaderArgs) {
   return { ...overview, isAdmin };
 }
 
-/** "–" rather than 0% where a percentage has no meaning. */
-function formatPercentage(value: number | null) {
-  return value === null ? "–" : `${value}%`;
-}
-
-function TotalCard({ label, value }: { label: string; value: string | number }) {
+function TotalCard({
+  label,
+  value,
+}: {
+  label: string;
+  value: string | number;
+}) {
   return (
     <Card>
       <CardContent>
@@ -43,22 +48,6 @@ function TotalCard({ label, value }: { label: string; value: string | number }) 
         <p className="mt-1 text-3xl font-bold tabular-nums">{value}</p>
       </CardContent>
     </Card>
-  );
-}
-
-function ProgressBar({ value }: { value: number | null }) {
-  if (value === null) return formatPercentage(value);
-
-  return (
-    <div className="flex items-center gap-2">
-      <div className="h-2 w-24 rounded-full bg-muted">
-        <div
-          className="h-2 rounded-full bg-primary"
-          style={{ width: `${value}%` }}
-        />
-      </div>
-      <span>{formatPercentage(value)}</span>
-    </div>
   );
 }
 
@@ -73,7 +62,9 @@ const COLUMNS = [
   "Rating",
 ];
 
-export default function AnalyticsOverview({ loaderData }: Route.ComponentProps) {
+export default function AnalyticsOverview({
+  loaderData,
+}: Route.ComponentProps) {
   const { totals, courses, isAdmin } = loaderData;
 
   return (
@@ -144,7 +135,12 @@ export default function AnalyticsOverview({ loaderData }: Route.ComponentProps) 
                         className="border-b border-border text-sm tabular-nums last:border-0"
                       >
                         <td className="px-4 py-3 font-medium">
-                          {course.title}
+                          <Link
+                            to={`/analytics/${course.id}`}
+                            className="hover:text-primary hover:underline"
+                          >
+                            {course.title}
+                          </Link>
                         </td>
                         <td className="px-4 py-3">
                           <CourseStatusBadge status={course.status} />

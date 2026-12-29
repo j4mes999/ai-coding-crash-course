@@ -8,11 +8,17 @@ import {
   modules,
   quizAttempts,
   quizzes,
+  users,
   videoWatchEvents,
   CourseStatus,
   LessonProgressStatus,
 } from "~/db/schema";
-import { INACTIVE_AFTER_DAYS } from "~/lib/analytics";
+import {
+  INACTIVE_AFTER_DAYS,
+  STUDENTS_PER_PAGE,
+  type StudentSort,
+  type StudentStatus,
+} from "~/lib/analytics";
 import { getCourseRatingSummaries } from "~/services/courseRatingService";
 
 // ─── Analytics Service ───
@@ -26,12 +32,6 @@ import { getCourseRatingSummaries } from "~/services/courseRatingService";
 // Uses positional parameters (project convention).
 
 const INACTIVE_AFTER_MS = INACTIVE_AFTER_DAYS * 86_400_000;
-
-export type StudentStatus =
-  | "completed"
-  | "inactive"
-  | "not_started"
-  | "in_progress";
 
 /** Where one enrolled student stands in one course. */
 export type StudentStanding = {
@@ -286,5 +286,87 @@ export function getAnalyticsOverview(courseIds: number[], now: Date) {
       inactiveEnrollments: countInactive(standings),
     },
     courses: courseRows,
+  };
+}
+
+// ─── Student list ───
+
+type ListedStudent = StudentStanding & { name: string; email: string };
+
+function getEnrolledUsers(courseId: number) {
+  const rows = db
+    .selectDistinct({ id: users.id, name: users.name, email: users.email })
+    .from(users)
+    .innerJoin(enrollments, eq(enrollments.userId, users.id))
+    .where(eq(enrollments.courseId, courseId))
+    .all();
+
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
+type StudentOrder = (a: ListedStudent, b: ListedStudent) => number;
+
+const byProgress: StudentOrder = (a, b) => a.progress - b.progress;
+
+/** Longest quiet first. ISO strings in UTC sort chronologically. */
+const byActivity: StudentOrder = (a, b) =>
+  a.lastActivityAt < b.lastActivityAt
+    ? -1
+    : Number(a.lastActivityAt > b.lastActivityAt);
+
+const byInactiveFirst: StudentOrder = (a, b) =>
+  Number(b.status === "inactive") - Number(a.status === "inactive") ||
+  byActivity(a, b);
+
+const STUDENT_ORDERS: Record<StudentSort, StudentOrder> = {
+  inactive_first: byInactiveFirst,
+  progress_asc: byProgress,
+  progress_desc: (a, b) => byProgress(b, a),
+  activity_asc: byActivity,
+  activity_desc: (a, b) => byActivity(b, a),
+};
+
+/** Never ties, so a student cannot appear on two pages or on none. */
+const byName: StudentOrder = (a, b) =>
+  a.name.localeCompare(b.name) || a.userId - b.userId;
+
+/**
+ * One page of the students enrolled in a course who match the search and
+ * status. A page past the end falls back to the first.
+ */
+export function getCourseStudents(
+  courseId: number,
+  search: string,
+  status: StudentStatus | null,
+  sort: StudentSort,
+  page: number,
+  now: Date
+) {
+  const enrolledUsers = getEnrolledUsers(courseId);
+  const enrolled = getStudentStandings([courseId], now).map((standing) => {
+    const { name, email } = enrolledUsers.get(standing.userId)!;
+    return { ...standing, name, email };
+  });
+
+  const term = search.trim().toLowerCase();
+  const matches = enrolled
+    .filter(
+      (student) =>
+        (status === null || student.status === status) &&
+        (student.name.toLowerCase().includes(term) ||
+          student.email.toLowerCase().includes(term))
+    )
+    .sort((a, b) => STUDENT_ORDERS[sort](a, b) || byName(a, b));
+
+  const pageCount = Math.max(1, Math.ceil(matches.length / STUDENTS_PER_PAGE));
+  const shownPage = page <= pageCount ? page : 1;
+  const start = (shownPage - 1) * STUDENTS_PER_PAGE;
+
+  return {
+    students: matches.slice(start, start + STUDENTS_PER_PAGE),
+    page: shownPage,
+    pageCount,
+    matchCount: matches.length,
+    enrolledCount: enrolled.length,
   };
 }
