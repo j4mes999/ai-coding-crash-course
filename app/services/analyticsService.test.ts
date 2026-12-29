@@ -19,6 +19,7 @@ vi.mock("~/db", () => ({
 // Import after mock so the module picks up our test db
 import {
   getAnalyticsOverview,
+  getCourseQuizResults,
   getCourseStoppingPoints,
   getCourseStudents,
   getStudentStandings,
@@ -964,6 +965,126 @@ describe("analyticsService", () => {
       enroll(base.user.id, base.course.id, 40);
 
       expect(getCourseStoppingPoints(base.course.id, NOW)).toEqual([]);
+    });
+  });
+
+  describe("quiz results", () => {
+    let lesson: { id: number };
+
+    beforeEach(() => {
+      [lesson] = addLessons(base.course.id, 1);
+      enroll(base.user.id, base.course.id);
+    });
+
+    function addQuiz(title: string, passingScore = 0.7, lessonId = lesson.id) {
+      return testDb
+        .insert(schema.quizzes)
+        .values({ lessonId, title, passingScore })
+        .returning()
+        .get();
+    }
+
+    /** The stored result defaults to a fail, since it should never matter. */
+    function attempt(
+      userId: number,
+      quizId: number,
+      score: number,
+      passed = false
+    ) {
+      testDb
+        .insert(schema.quizAttempts)
+        .values({ userId, quizId, score, passed })
+        .run();
+    }
+
+    it("counts each student once, on their best attempt", () => {
+      const quiz = addQuiz("Quiz");
+      const other = createStudent();
+      enroll(other.id, base.course.id);
+      attempt(base.user.id, quiz.id, 0.2);
+      attempt(base.user.id, quiz.id, 0.9);
+      attempt(base.user.id, quiz.id, 0.4);
+      attempt(other.id, quiz.id, 0.5);
+
+      expect(getCourseQuizResults(base.course.id)).toMatchObject([
+        {
+          title: "Quiz",
+          studentsAttempted: 2,
+          passRate: 50, // 1 of 2
+          averageBestScore: 70, // 90 and 50
+        },
+      ]);
+    });
+
+    it("passes a best score exactly at the quiz's own passing score", () => {
+      const quiz = addQuiz("Quiz", 0.8);
+      const justUnder = createStudent();
+      enroll(justUnder.id, base.course.id);
+      attempt(base.user.id, quiz.id, 0.8);
+      attempt(justUnder.id, quiz.id, 0.79);
+
+      expect(getCourseQuizResults(base.course.id)).toMatchObject([
+        { passingScore: 80, studentsAttempted: 2, passRate: 50 },
+      ]);
+    });
+
+    it("judges older attempts by their score, not their stored result", () => {
+      const lenient = addQuiz("Lenient", 0.5);
+      const strict = addQuiz("Strict", 0.9);
+      attempt(base.user.id, lenient.id, 0.6, false);
+      attempt(base.user.id, strict.id, 0.8, true);
+
+      expect(getCourseQuizResults(base.course.id)).toMatchObject([
+        { title: "Lenient", passRate: 100 },
+        { title: "Strict", passRate: 0 },
+      ]);
+    });
+
+    it("ignores attempts by people who are not enrolled", () => {
+      const quiz = addQuiz("Quiz");
+      attempt(base.user.id, quiz.id, 0.6);
+      attempt(createStudent().id, quiz.id, 1);
+
+      expect(getCourseQuizResults(base.course.id)).toMatchObject([
+        { studentsAttempted: 1, passRate: 0, averageBestScore: 60 },
+      ]);
+    });
+
+    it("counts a student once despite duplicate enrollment rows", () => {
+      const quiz = addQuiz("Quiz");
+      enroll(base.user.id, base.course.id);
+      attempt(base.user.id, quiz.id, 0.6);
+
+      expect(getCourseQuizResults(base.course.id)).toMatchObject([
+        { studentsAttempted: 1, averageBestScore: 60 },
+      ]);
+    });
+
+    it("has no pass rate or average score for a quiz with no attempts", () => {
+      addQuiz("Quiz");
+
+      expect(getCourseQuizResults(base.course.id)).toMatchObject([
+        { studentsAttempted: 0, passRate: null, averageBestScore: null },
+      ]);
+    });
+
+    it("lists quizzes in course order, leaving out other courses", () => {
+      const course = createCourse("Ordered");
+      const [first, second] = addLessons(course.id, 2);
+      addQuiz("On lesson 2", 0.7, second.id);
+      addQuiz("On lesson 1", 0.7, first.id);
+      addQuiz("Elsewhere");
+
+      expect(
+        getCourseQuizResults(course.id).map((q) => [q.title, q.lessonTitle])
+      ).toEqual([
+        ["On lesson 1", "Lesson 1"],
+        ["On lesson 2", "Lesson 2"],
+      ]);
+    });
+
+    it("is empty for a course with no quizzes", () => {
+      expect(getCourseQuizResults(base.course.id)).toEqual([]);
     });
   });
 });

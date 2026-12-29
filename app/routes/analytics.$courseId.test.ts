@@ -254,4 +254,47 @@ describe("course analytics loader", () => {
       },
     ]);
   });
+
+  it("shows quiz results for the whole course, whatever the list shows", async () => {
+    const module = testDb
+      .insert(schema.modules)
+      .values({ courseId: base.course.id, title: "Module", position: 1 })
+      .returning()
+      .get();
+    const lesson = testDb
+      .insert(schema.lessons)
+      .values({ moduleId: module.id, title: "Lesson", position: 1 })
+      .returning()
+      .get();
+    const quiz = testDb
+      .insert(schema.quizzes)
+      .values({ lessonId: lesson.id, title: "Quiz", passingScore: 0.7 })
+      .returning()
+      .get();
+    testDb
+      .insert(schema.quizAttempts)
+      .values({
+        userId: base.user.id,
+        quizId: quiz.id,
+        score: 0.8,
+        passed: true,
+      })
+      .run();
+
+    const result = await load(
+      admin.id,
+      base.course.id,
+      "?q=nobody&status=completed&sort=progress_desc&page=2"
+    );
+
+    expect(result.students).toEqual([]);
+    expect(result.quizResults).toMatchObject([
+      {
+        title: "Quiz",
+        studentsAttempted: 1,
+        passRate: 100,
+        averageBestScore: 80,
+      },
+    ]);
+  });
 });

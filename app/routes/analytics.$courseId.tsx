@@ -2,6 +2,7 @@ import { data, Form, isRouteErrorResponse, Link } from "react-router";
 import { z } from "zod";
 import type { Route } from "./+types/analytics.$courseId";
 import {
+  getCourseQuizResults,
   getCourseStoppingPoints,
   getCourseStudents,
 } from "~/services/analyticsService";
@@ -28,6 +29,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   BookOpen,
+  ClipboardCheck,
   Search,
   Users,
   type LucideIcon,
@@ -88,6 +90,7 @@ export async function loader({ request, params, url }: Route.LoaderArgs) {
     status,
     sort,
     stoppingPoints: getCourseStoppingPoints(courseId, now),
+    quizResults: getCourseQuizResults(courseId),
     ...getCourseStudents(courseId, search, status, sort, page, now),
   };
 }
@@ -243,6 +246,67 @@ function StoppingPoints({
   );
 }
 
+function QuizResults({
+  quizzes,
+}: {
+  quizzes: Route.ComponentProps["loaderData"]["quizResults"];
+}) {
+  if (quizzes.length === 0) {
+    return (
+      <EmptyState icon={ClipboardCheck} title="No quizzes yet">
+        Results appear here once this course has a quiz.
+      </EmptyState>
+    );
+  }
+
+  return (
+    <>
+      <Card className="py-0">
+        <CardContent className="p-0">
+          <div className="overflow-x-auto">
+            <table className="w-full">
+              <thead>
+                <tr className="border-b border-border bg-muted/50">
+                  <th className={HEADER_CLASS}>Quiz</th>
+                  <th className={HEADER_CLASS}>Students attempted</th>
+                  <th className={HEADER_CLASS}>Passed</th>
+                  <th className={HEADER_CLASS}>Average best score</th>
+                </tr>
+              </thead>
+              <tbody>
+                {quizzes.map((quiz) => (
+                  <tr
+                    key={quiz.id}
+                    className="border-b border-border text-sm tabular-nums last:border-0"
+                  >
+                    <td className="px-4 py-3">
+                      <p className="font-medium">{quiz.title}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {quiz.lessonTitle} · {quiz.passingScore}% to pass
+                      </p>
+                    </td>
+                    <td className="px-4 py-3">{quiz.studentsAttempted}</td>
+                    <td className="px-4 py-3">
+                      <ProgressBar value={quiz.passRate} />
+                    </td>
+                    <td className="px-4 py-3">
+                      <ProgressBar value={quiz.averageBestScore} />
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </CardContent>
+      </Card>
+      <p className="mt-4 text-sm text-muted-foreground">
+        Each student counts once per quiz, on their best attempt. Passed is the
+        share of the students who attempted it.
+      </p>
+    </>
+  );
+}
+
 const COLUMNS = ["Student", "Progress", "Status", "Last activity"];
 
 const SELECT_CLASS =
@@ -260,6 +324,7 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
     matchCount,
     enrolledCount,
     stoppingPoints,
+    quizResults,
   } = loaderData;
 
   function pageUrl(target: number) {
@@ -312,6 +377,11 @@ export default function CourseAnalytics({ loaderData }: Route.ComponentProps) {
           modules={stoppingPoints}
           enrolledCount={enrolledCount}
         />
+      </section>
+
+      <section className="mb-8">
+        <h2 className="mb-4 text-xl font-semibold">Quiz results</h2>
+        <QuizResults quizzes={quizResults} />
       </section>
 
       <h2 className="mb-4 text-xl font-semibold">Students</h2>

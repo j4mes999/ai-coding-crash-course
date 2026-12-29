@@ -20,6 +20,7 @@ import {
   type StudentStatus,
 } from "~/lib/analytics";
 import { getCourseRatingSummaries } from "~/services/courseRatingService";
+import { isPassingScore } from "~/services/quizService";
 
 // ─── Analytics Service ───
 // Owns every course metric and the definitions behind them: who counts,
@@ -303,6 +304,13 @@ type LessonStop = {
 type ModuleStops = { id: number; title: string; lessons: LessonStop[] };
 
 /** Course order: by module, then by lesson. Ids settle equal positions. */
+const COURSE_ORDER = [
+  asc(modules.position),
+  asc(modules.id),
+  asc(lessons.position),
+  asc(lessons.id),
+];
+
 function getLessonsInOrder(courseId: number) {
   return db
     .select({
@@ -314,12 +322,7 @@ function getLessonsInOrder(courseId: number) {
     .from(lessons)
     .innerJoin(modules, eq(lessons.moduleId, modules.id))
     .where(eq(modules.courseId, courseId))
-    .orderBy(
-      asc(modules.position),
-      asc(modules.id),
-      asc(lessons.position),
-      asc(lessons.id)
-    )
+    .orderBy(...COURSE_ORDER)
     .all();
 }
 
@@ -390,6 +393,80 @@ export function getCourseStoppingPoints(
     byModule.set(module.id, module);
   }
   return [...byModule.values()];
+}
+
+// ─── Quiz results ───
+
+/**
+ * The best score, from 0 to 1, of each enrolled student who attempted a quiz.
+ * Joining enrollments is what keeps out everyone else's attempts.
+ */
+function getBestScores(courseId: number) {
+  const rows = db
+    .select({
+      quizId: quizAttempts.quizId,
+      score: sql<number>`max(${quizAttempts.score})`,
+    })
+    .from(quizAttempts)
+    .innerJoin(quizzes, eq(quizAttempts.quizId, quizzes.id))
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .innerJoin(
+      enrollments,
+      and(
+        eq(enrollments.courseId, modules.courseId),
+        eq(enrollments.userId, quizAttempts.userId)
+      )
+    )
+    .where(eq(modules.courseId, courseId))
+    .groupBy(quizAttempts.quizId, quizAttempts.userId)
+    .all();
+
+  const bestScores = new Map<number, number[]>();
+  for (const { quizId, score } of rows) {
+    const scores = bestScores.get(quizId) ?? [];
+    scores.push(score);
+    bestScores.set(quizId, scores);
+  }
+  return bestScores;
+}
+
+/**
+ * Every quiz in course order, with results counted per student on their best
+ * attempt. Whether that passed is worked out from the quiz's current passing
+ * score, because older attempts were stored under a different rule.
+ */
+export function getCourseQuizResults(courseId: number) {
+  const bestScores = getBestScores(courseId);
+
+  return db
+    .select({
+      id: quizzes.id,
+      title: quizzes.title,
+      lessonTitle: lessons.title,
+      passingScore: quizzes.passingScore,
+    })
+    .from(quizzes)
+    .innerJoin(lessons, eq(quizzes.lessonId, lessons.id))
+    .innerJoin(modules, eq(lessons.moduleId, modules.id))
+    .where(eq(modules.courseId, courseId))
+    .orderBy(...COURSE_ORDER, asc(quizzes.id))
+    .all()
+    .map(({ passingScore, ...quiz }) => {
+      const scores = bestScores.get(quiz.id) ?? [];
+      const passed = scores.filter((s) => isPassingScore(s, passingScore));
+      const sum = scores.reduce((total, score) => total + score, 0);
+      return {
+        ...quiz,
+        /** Rounded percentage needed to pass. */
+        passingScore: Math.round(passingScore * 100),
+        studentsAttempted: scores.length,
+        /** Share of the students who attempted it. Null when none have. */
+        passRate: percentage(passed.length, scores.length),
+        /** Rounded percentage. Null when no students have attempted it. */
+        averageBestScore: percentage(sum, scores.length),
+      };
+    });
 }
 
 // ─── Student list ───
